@@ -10,21 +10,24 @@ const isSolid = variant === 'solid';
 ---
 
 <header
-  id="site-nav"
-  class:list={[
-    'fixed inset-x-0 top-0 z-30 flex h-[74px] items-center transition-colors',
-    isSolid
-      ? 'border-b border-line bg-white shadow-[0_1px_3px_rgba(0,0,0,0.06)]'
-      : 'bg-gradient-to-b from-ocean-900/90 to-transparent backdrop-blur-md [&.is-scrolled]:border-b [&.is-scrolled]:border-white/10 [&.is-scrolled]:bg-ocean-950/95',
-  ]}
+  class="fixed inset-x-0 top-3 z-30 px-3 sm:px-5"
   data-variant={variant}
 >
-  <div class="mx-auto flex w-full max-w-[1240px] items-center gap-3 px-8">
-    <a href="/" class="flex items-center gap-2.5 no-underline">
-      <img src="/logo3v1.png" alt="" height="55" class="h-[55px] w-auto" />
+  <div
+    id="site-nav"
+    data-variant={variant}
+    class:list={[
+      'mx-auto flex h-[64px] w-full max-w-[1240px] items-center gap-2 rounded-full border px-3 transition-all duration-300 sm:h-[70px] sm:gap-3 sm:px-5',
+      isSolid
+        ? 'border-line/80 bg-white/95 shadow-[0_8px_28px_rgba(0,37,58,0.12)] backdrop-blur-xl'
+        : 'border-white/20 bg-ocean-950/45 shadow-[0_12px_36px_rgba(0,20,30,0.22)] backdrop-blur-xl [&.is-scrolled]:border-white/25 [&.is-scrolled]:bg-ocean-950/90 [&.is-scrolled]:shadow-[0_12px_36px_rgba(0,20,30,0.28)]',
+    ]}
+  >
+    <a href="/" class="flex shrink-0 items-center gap-2 no-underline">
+      <img src="/logo3v1.png" alt="" height="42" class="h-12 w-auto sm:h-14" />
       <span
         class:list={[
-          'font-brand text-[30px] tracking-[-0.5px]',
+          'font-brand text-[25px] tracking-[-0.5px] sm:text-[27px]',
           isSolid ? 'text-ocean-950' : 'text-white',
         ]}
       >
@@ -32,7 +35,7 @@ const isSolid = variant === 'solid';
       </span>
     </a>
 
-    <nav class="ml-12 hidden items-center gap-7 md:flex">
+    <nav class="ml-5 hidden items-center gap-5 lg:ml-8 lg:gap-7 md:flex">
       <a
         href="/browse"
         class:list={[
@@ -56,7 +59,7 @@ const isSolid = variant === 'solid';
           How Paddlme works
         </summary>
         <div
-          class="absolute left-[-12px] top-[34px] flex min-w-[232px] flex-col rounded-xl border border-line bg-white p-2 shadow-[0_12px_32px_rgba(0,37,58,0.18)]"
+          class="absolute left-[-12px] top-[calc(100%+14px)] flex min-w-[232px] flex-col rounded-2xl border border-line bg-white p-2 shadow-[0_12px_32px_rgba(0,37,58,0.18)]"
         >
           <a
             href="/#how-to-rent"
@@ -103,36 +106,40 @@ const isSolid = variant === 'solid';
         Login or Sign Up
       </button>
     </div>
-    <div id="nav-desktop-user-actions" class="ml-auto hidden items-center gap-2.5 md:flex" hidden>
-      <a
-        href="/messages"
-        class:list={[
-          'rounded-full border px-5 py-3 text-sm font-bold no-underline transition-colors',
-          isSolid
-            ? 'border-line bg-white text-ink hover:bg-[#f6f8f9]'
-            : 'border-white/30 bg-white/10 text-white backdrop-blur hover:bg-white/20',
-        ]}
-      >
-        Messages
-      </a>
-      <a
-        href="/profile"
-        class:list={[
-          'rounded-full border px-5 py-3 text-sm font-bold no-underline transition-colors',
-          isSolid
-            ? 'border-line bg-white text-ink hover:bg-[#f6f8f9]'
-            : 'border-white/30 bg-white/10 text-white backdrop-blur hover:bg-white/20',
-        ]}
-      >
-        My profile
-      </a>
-      <button
-        type="button"
-        data-auth-signout
-        class="cursor-pointer rounded-full bg-accent px-5 py-3 text-sm font-bold text-white transition-[filter] hover:brightness-95"
-      >
-        Sign out
-      </button>
+    <div id="nav-desktop-user-actions" class="ml-auto hidden md:block" hidden>
+      <details class="drop relative">
+        <summary
+          class="flex h-11 cursor-pointer list-none items-center rounded-full bg-accent px-5 text-sm font-extrabold text-white shadow-[0_6px_18px_rgba(242,107,33,0.22)] transition-[filter] hover:brightness-95 [&::-webkit-details-marker]:hidden"
+          aria-haspopup="true"
+        >
+          My Profile
+        </summary>
+        <div class="absolute right-0 top-[calc(100%+14px)] flex min-w-[220px] flex-col rounded-2xl border border-line bg-white p-2 shadow-[0_12px_32px_rgba(0,37,58,0.18)]">
+          <a
+            href="/profile"
+            class="rounded-xl px-3 py-2.5 text-sm font-semibold text-ink no-underline transition-colors hover:bg-[#f6f8f9]"
+            >My profile</a
+          >
+          <a
+            href="/messages"
+            class="rounded-xl px-3 py-2.5 text-sm font-semibold text-ink no-underline transition-colors hover:bg-[#f6f8f9]"
+            >Messages</a
+          >
+          <a
+            href="/list"
+            class="rounded-xl px-3 py-2.5 text-sm font-semibold text-ink no-underline transition-colors hover:bg-[#f6f8f9]"
+            >List an item</a
+          >
+          <div class="my-1 border-t border-line"></div>
+          <button
+            type="button"
+            data-auth-signout
+            class="cursor-pointer rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-ink transition-colors hover:bg-[#f6f8f9]"
+          >
+            Sign out
+          </button>
+        </div>
+      </details>
     </div>
 
     <details class="mdrop relative ml-auto md:hidden">
@@ -152,7 +159,7 @@ const isSolid = variant === 'solid';
         </span>
       </summary>
       <div
-        class="absolute right-0 top-[calc(100%+12px)] flex w-[264px] flex-col rounded-xl border border-line bg-white p-3 shadow-[0_12px_32px_rgba(0,37,58,0.18)]"
+        class="absolute right-0 top-[calc(100%+12px)] flex w-[280px] max-w-[calc(100vw-24px)] flex-col rounded-2xl border border-line bg-white p-3 shadow-[0_12px_32px_rgba(0,37,58,0.18)]"
       >
         <a
           href="/browse"
@@ -194,25 +201,35 @@ const isSolid = variant === 'solid';
           </button>
         </div>
         <div id="nav-mobile-user-actions" class="flex flex-col gap-2" hidden>
-          <a
-            href="/messages"
-            class="rounded-full border border-line px-5 py-3 text-center text-sm font-bold text-ink no-underline transition-colors hover:bg-[#f6f8f9]"
-          >
-            Messages
-          </a>
-          <a
-            href="/profile"
-            class="rounded-full border border-line px-5 py-3 text-center text-sm font-bold text-ink no-underline transition-colors hover:bg-[#f6f8f9]"
-          >
-            My profile
-          </a>
-          <button
-            type="button"
-            data-auth-signout
-            class="rounded-full bg-accent px-5 py-3 text-sm font-bold text-white transition-[filter] hover:brightness-95"
-          >
-            Sign out
-          </button>
+          <details class="drop">
+            <summary class="flex cursor-pointer list-none items-center justify-between rounded-xl bg-ocean-950 px-4 py-3 text-sm font-extrabold text-white [&::-webkit-details-marker]:hidden">
+              My Profile
+            </summary>
+            <div class="mt-2 flex flex-col gap-1 rounded-xl bg-[#f6f8f9] p-2">
+              <a
+                href="/profile"
+                class="rounded-lg px-3 py-2.5 text-sm font-semibold text-ink no-underline hover:bg-white"
+                >My profile</a
+              >
+              <a
+                href="/messages"
+                class="rounded-lg px-3 py-2.5 text-sm font-semibold text-ink no-underline hover:bg-white"
+                >Messages</a
+              >
+              <a
+                href="/list"
+                class="rounded-lg px-3 py-2.5 text-sm font-semibold text-ink no-underline hover:bg-white"
+                >List an item</a
+              >
+              <button
+                type="button"
+                data-auth-signout
+                class="rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-ink hover:bg-white"
+              >
+                Sign out
+              </button>
+            </div>
+          </details>
         </div>
       </div>
     </details>

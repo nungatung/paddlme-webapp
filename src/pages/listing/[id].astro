@@ -473,8 +473,8 @@ const mapboxToken =
                   NZ$0 (4 hours)
                 </p>
                 <p id="calc-subtext" class="text-xs text-muted leading-relaxed">
-                  Price calculated per hour of rental. You will only be charged
-                  after the host accepts.
+                  Price is calculated per hour. You can review the full total
+                  before sending your request; no payment is collected here.
                 </p>
               </div>
 
@@ -724,68 +724,6 @@ const mapboxToken =
       </div>
     </div>
 
-    <!-- Booking Success Modal -->
-    <div
-      id="booking-success-modal"
-      class="auth-overlay fixed inset-0 z-50 hidden overflow-y-auto bg-ocean-950/60 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div class="flex min-h-full items-center justify-center p-4">
-        <div class="auth-card relative w-full max-w-[460px] overflow-hidden rounded-2xl bg-white p-7 text-center shadow-2xl">
-          <div class="mx-auto grid h-14 w-14 place-items-center rounded-full bg-emerald-100 text-emerald-600 mb-4">
-            <svg
-              class="h-7 w-7"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M20 6L9 17l-5-5"></path>
-            </svg>
-          </div>
-
-          <h3 class="text-xl font-extrabold text-ocean-950">
-            Booking Request Sent!
-          </h3>
-          <p class="mt-2 text-sm text-muted">
-            The host has been notified and has 24 hours to confirm your request.
-          </p>
-
-          <div class="my-5 rounded-xl border border-line bg-gray-50 p-4 text-left space-y-2 text-xs">
-            <div class="flex justify-between">
-              <span class="text-muted">Booking Reference:</span>
-              <span id="success-ref" class="font-bold text-ink">
-                BK-000000
-              </span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-muted">Total Price:</span>
-              <span id="success-price" class="font-bold text-ink">
-                NZ$0
-              </span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-muted">Date & Time:</span>
-              <span id="success-datetime" class="font-bold text-ink">
-                -
-              </span>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            id="success-close-btn"
-            class="w-full rounded-full bg-ocean-950 py-3.5 text-sm font-bold text-white hover:bg-ocean-800 transition-colors cursor-pointer"
-          >
-            Done
-          </button>
-        </div>
-      </div>
-    </div>
-
     <Footer />
     <AuthModal />
   </body>
@@ -949,13 +887,6 @@ const mapboxToken =
   const contactSend = document.getElementById(
     "contact-send-btn",
   ) as HTMLButtonElement;
-
-  // Success Modal Elements
-  const successModal = document.getElementById("booking-success-modal")!;
-  const successClose = document.getElementById("success-close-btn")!;
-  const successRef = document.getElementById("success-ref")!;
-  const successPrice = document.getElementById("success-price")!;
-  const successDatetime = document.getElementById("success-datetime")!;
 
   // Map elements
   const recenterBtn = document.getElementById(
@@ -1273,20 +1204,24 @@ const mapboxToken =
     for (let day = 1; day <= daysInMonth; day += 1) {
       const date = new Date(year, month, day);
       const value = toDateValue(date);
-      const disabled = value < todayValue;
+      const unavailable = isUnavailableDate(value);
+      const disabled = value < todayValue || unavailable;
       const selected = value === bookingDateInput.value;
       daysMarkup += `
         <button
           type="button"
           class="mx-auto grid h-9 w-9 place-items-center rounded-full text-sm font-semibold transition-colors ${
-            selected
-              ? "bg-ocean-950 text-white"
+            unavailable
+              ? "cursor-not-allowed bg-red-50 text-red-500 line-through"
+              : selected
+                ? "bg-ocean-950 text-white"
               : disabled
                 ? "cursor-not-allowed text-muted/40"
                 : "text-ink hover:bg-ocean-50 hover:text-ocean-950"
           }"
           data-booking-date="${value}"
-          aria-label="${formatDateLabel(value)}"
+          aria-label="${formatDateLabel(value)}${unavailable ? " unavailable" : ""}"
+          title="${unavailable ? "Unavailable" : ""}"
           ${disabled ? "disabled" : ""}
           ${selected ? 'aria-pressed="true"' : 'aria-pressed="false"'}
         >${day}</button>`;
@@ -1304,6 +1239,14 @@ const mapboxToken =
           updatePrice();
         });
       });
+  }
+
+  function isUnavailableDate(value: string): boolean {
+    return (
+      listing?.availableAllDays === false &&
+      Array.isArray(listing.unavailableDates) &&
+      listing.unavailableDates.includes(value)
+    );
   }
 
   bookingDatePickerLabel.textContent = formatDateLabel(bookingDateInput.value);
@@ -1454,6 +1397,15 @@ const mapboxToken =
   }
 
   function updatePrice() {
+    if (isUnavailableDate(bookingDateInput.value)) {
+      calcHeadline.textContent = "Unavailable date";
+      calcSubtext.textContent =
+        "The owner has marked this date as unavailable. Please choose another day.";
+      bookBtn.disabled = true;
+      bookBtn.classList.add("opacity-50", "cursor-not-allowed");
+      return;
+    }
+
     const hours = calculateDurationHours();
     if (hours <= 0) {
       calcHeadline.textContent = "Invalid duration";
@@ -1468,7 +1420,7 @@ const mapboxToken =
 
     const total = hours * pricePerHour;
     calcHeadline.textContent = `NZ$${total.toFixed(0)} (${hours.toFixed(1)} hours)`;
-    calcSubtext.textContent = `NZ$${pricePerHour.toFixed(0)}/hr × ${hours.toFixed(1)} hrs. Security deposit held on card, released on return.`;
+    calcSubtext.textContent = `NZ$${pricePerHour.toFixed(0)}/hr × ${hours.toFixed(1)} hrs. You can review the full total before requesting; no payment is collected here.`;
   }
 
   renderTimeOptions();
@@ -1695,87 +1647,28 @@ const mapboxToken =
 
   // Booking Request
   bookBtn.addEventListener("click", async () => {
-    if (!currentUser) {
-      const loginBtn = document.querySelector<HTMLButtonElement>(
-        '[data-auth="login"]',
-      );
-      if (loginBtn) loginBtn.click();
-      return;
-    }
-
-    if (currentUser.uid === listing.ownerId) {
+    if (currentUser && currentUser.uid === listing.ownerId) {
       alert("You cannot book your own equipment.");
       return;
     }
 
-    const hours = calculateDurationHours();
-    if (hours <= 0) {
+    if (isUnavailableDate(bookingDateInput.value)) {
+      alert("This equipment is unavailable on the selected date. Please choose another day.");
+      return;
+    }
+
+    if (calculateDurationHours() <= 0) {
       alert("Please select a valid rental duration.");
       return;
     }
 
-    const totalPrice = hours * pricePerHour;
-    const refCode = "BK-" + Math.floor(100000 + Math.random() * 900000);
-
-    bookBtn.disabled = true;
-    bookBtn.textContent = "Submitting request…";
-
-    try {
-      const startDateTime = new Date(
-        `${bookingDateInput.value}T${startTimeSelect.value}:00`,
-      );
-      const endDateTime = new Date(
-        `${bookingDateInput.value}T${endTimeSelect.value}:00`,
-      );
-
-      await addDoc(collection(db, "bookings"), {
-        equipmentId: listing.id,
-        equipmentTitle: listing.title,
-        equipmentImageUrl: listing.imageUrls?.[0] || "",
-        ownerId: listing.ownerId,
-        ownerName: listing.ownerName,
-        renterId: currentUser.uid,
-        renterName:
-          currentUser.displayName ||
-          currentUser.email?.split("@")[0] ||
-          "Renter",
-        startDate: Timestamp.fromDate(startDateTime),
-        endDate: Timestamp.fromDate(endDateTime),
-        startTime: startTimeSelect.value,
-        endTime: endTimeSelect.value,
-        totalHours: hours,
-        totalPrice: totalPrice,
-        status: "pending",
-        deliveryOption: "pickup",
-        bookingReference: refCode,
-        bookingDate: serverTimestamp(),
-        renterReviewed: false,
-        ownerReviewed: false,
-      });
-
-      // Show success modal
-      successRef.textContent = refCode;
-      successPrice.textContent = `NZ$${totalPrice.toFixed(0)}`;
-      successDatetime.textContent = `${formatDateLabel(bookingDateInput.value)} · ${formatTimeLabel(startTimeSelect.value)} – ${formatTimeLabel(endTimeSelect.value)}`;
-
-      successModal.classList.remove("hidden");
-      void successModal.offsetWidth;
-      successModal.classList.add("is-open");
-
-      bookBtn.textContent = "Request Sent!";
-    } catch (err) {
-      console.error("Failed to create booking:", err);
-      alert("Could not submit booking request. Please try again.");
-      bookBtn.disabled = false;
-      bookBtn.textContent = "Request to book";
-    }
-  });
-
-  successClose.addEventListener("click", () => {
-    successModal.classList.remove("is-open");
-    setTimeout(() => {
-      successModal.classList.add("hidden");
-    }, 200);
+    const params = new URLSearchParams({
+      listing: listing.id,
+      date: bookingDateInput.value,
+      start: startTimeSelect.value,
+      end: endTimeSelect.value,
+    });
+    window.location.assign(`/booking?${params.toString()}`);
   });
 
   // Contact Host

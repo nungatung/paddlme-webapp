@@ -1053,13 +1053,18 @@ export default function ProfileApp() {
         </section>
 
         <section id="profile-listings" className="scroll-mt-24 rounded-3xl border border-line bg-white p-5 shadow-sm sm:p-7" aria-labelledby="profile-listings-heading">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 id="profile-listings-heading" className="mt-1 text-lg font-extrabold text-ocean-950">My listings</h2>
             </div>
-            <span className="rounded-full bg-ocean-50 px-3 py-1 text-xs font-extrabold text-ocean-700">
-              {listings.length} {listings.length === 1 ? "listing" : "listings"}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full bg-ocean-50 px-3 py-1 text-xs font-extrabold text-ocean-700">
+                {listings.length} {listings.length === 1 ? "listing" : "listings"}
+              </span>
+              <a href="/list" className="rounded-full bg-ocean-950 px-4 py-2 text-xs font-bold text-white no-underline transition-colors hover:bg-ocean-800">
+                Add listing
+              </a>
+            </div>
           </div>
           {listingError ? (
             <p className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700" role="alert">{listingError}</p>

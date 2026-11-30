@@ -43,37 +43,8 @@ section[id] {
   scroll-margin-top: 88px;
 }
 
-/* Gradients are cleaner as named classes than as arbitrary values. */
-.hero-gradient {
-  background: radial-gradient(
-    115% 120% at 8% 0%,
-    #17455d 0%,
-    #10374b 34%,
-    #0a2534 68%,
-    #061a25 100%
-  );
-}
-
 .foot-gradient {
   background: linear-gradient(180deg, #0a2534 0%, #061a25 100%);
-}
-
-/* Hero slides: stacked and crossfading rather than a scroll container. */
-.hero-slide {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  /* Bias the crop upward: object-fit: cover centres vertically, which cut
-     the top of the frame off inside the 520px band. */
-  object-position: center top;
-  opacity: 0;
-  transition: opacity 900ms ease;
-}
-
-.hero-slide.is-active {
-  opacity: 1;
 }
 
 /* Indicators: border-drawn chevrons that flip on open. Utilities would need
