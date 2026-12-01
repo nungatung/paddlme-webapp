@@ -22,6 +22,26 @@ const site = "https://paddlme.tech";
       content="Rent water sports gear from people nearby. Every host and renter is identity verified, and every handover runs a safety checklist."
     />
     <link rel="canonical" href={site} />
+    <!-- Removes the service worker the old Flutter web build installed, so
+         returning visitors get this site instead of the cached app. -->
+    <script is:inline>
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then((registrations) => {
+          registrations.forEach((registration) => {
+            if (registration.active && registration.active.scriptURL.includes('flutter_service_worker')) {
+              registration.unregister();
+            }
+          });
+        });
+        if (window.caches) {
+          caches.keys().then((keys) => {
+            keys
+              .filter((key) => key.includes('flutter'))
+              .forEach((key) => caches.delete(key));
+          });
+        }
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -321,31 +341,15 @@ const site = "https://paddlme.tech";
             How does a security deposit work on Paddlme?
           </summary>
           <p class="mt-3.5 text-[16px] leading-relaxed font-semibold text-muted">
-            A security deposit is a refundable amount optionally set by a host
-            to help protect their equipment against damage, loss, or late
-            returns. It is not a part payment towards the rental itself.
+            Hosts can set an optional fixed security deposit to help protect
+            their equipment. If applicable, it is shown separately from the
+            hourly rate and included in the booking request estimate; it is not
+            part of the rental charge.
           </p>
           <p class="mt-3.5 text-[16px] leading-relaxed font-semibold text-muted">
-            If a listing has a security deposit, you'll see the amount in the
-            listing description before you send a booking request. The security
-            deposit is held on your card via Stripe from when you send a
-            request. It is released if a request is declined or if it is
-            cancelled. Equipment with a security deposit must be returned within
-            7 days of booking, because a card hold lasts about 7 days.
-          </p>
-          <p class="mt-3.5 text-[16px] leading-relaxed font-semibold text-muted">
-            When a host marks their equipment as returned, the security deposit
-            is released. Your bank may take a few days to remove the hold on
-            your card.
-          </p>
-          <p class="mt-3.5 text-[16px] leading-relaxed font-semibold text-muted">
-            Nothing is deducted automatically from a security deposit. If a host
-            reports any damage or loss, Paddlme's support will review the
-            evidence and you will have a chance to respond.
-          </p>
-          <p class="mt-3.5 text-[16px] leading-relaxed font-semibold text-muted">
-            A host may require a security deposit when booking their equipment.
-            This will be clearly stated in the listing description.
+            The web checkout is a prototype: no payment is processed and no
+            deposit is charged or held. The renter and host should agree
+            directly on how any deposit will be handled and returned.
           </p>
         </details>
         <details class="mb-3 rounded-xl bg-white px-5 py-4">
@@ -389,9 +393,9 @@ const site = "https://paddlme.tech";
           </summary>
           <p class="mt-3.5 text-[16px] leading-relaxed text-muted">
             Before a host accepts a rental request, the renter can withdraw it
-            at no cost and the host can decline it at no cost; the card hold is
-            released. The policy below applies once the host has accepted a
-            request.
+            and the host can decline it. This web prototype does not process
+            payments, refunds, or card holds. The policy below describes the
+            intended process once a host accepts a request.
             <p class="mt-3.5 text-[16px] leading-relaxed font-semibold text-muted">
               <span class="font-bold text-ink">For hosts:</span>
               <br /> • If you can’t fulfil a confirmed booking, contact Sharehub
@@ -416,16 +420,16 @@ const site = "https://paddlme.tech";
             has the capabilities to do so, they give the host a unique 6-digit
             code upon arrival. The host enters the code as part of the handover
             checklist, turning the confirmed booking to an active booking. The
-            hosts payout is sent as soon as Stripe makes the funds available
-            usually within a few days.
+            The web prototype does not process payments or send host payouts.
           </p>
           <p class="mt-3.5 text-[16px] leading-relaxed font-semibold text-muted">
             <span class="font-bold text-ink">At Return:</span>
             <br /> Upon return, the host verifies the equipment condition, and
-            marks the item as returned which then completes the booking and any
-            bond is released. If a host hasn't marked their equipment as
-            returned and no issue has been reported, then the booking will
-            automatically complete after 3 days.
+            marks the item as returned which then completes the booking. No
+            deposit is collected or released through this prototype; the renter
+            and host should agree directly on deposit arrangements. If a host
+            hasn't marked their equipment as returned and no issue has been
+            reported, then the booking will automatically complete after 3 days.
           </p>
         </details>
         <details class="mb-3 rounded-xl bg-white px-5 py-4">

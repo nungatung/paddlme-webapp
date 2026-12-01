@@ -12,11 +12,14 @@ type BookingSelection = {
 type BookingConfirmation = {
   reference: string;
   total: number;
+  securityDeposit: number;
   deliveryOption: "pickup" | "delivery";
   deliveryAddress: string;
+  paymentMethod: string;
 };
 
 const serviceFeeRate = 0.1;
+const demoCardNumber = "4242424242424242";
 
 function localDateValue(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -76,6 +79,16 @@ function displayText(value: unknown, fallback: string): string {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
 }
 
+function validDemoExpiry(value: string): boolean {
+  const match = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(value);
+  if (!match) return false;
+  const month = Number(match[1]);
+  const year = 2000 + Number(match[2]);
+  const now = new Date();
+  return year > now.getFullYear() ||
+    (year === now.getFullYear() && month >= now.getMonth() + 1);
+}
+
 function isUnavailable(listing: Listing, date: string): boolean {
   return (
     listing.availableAllDays === false &&
@@ -103,6 +116,13 @@ export default function BookingFlow() {
     "pickup",
   );
   const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<
+    "demo-visa" | "demo-mastercard" | "test-card"
+  >("demo-visa");
+  const [cardNumber, setCardNumber] = useState("");
+  const [cardholderName, setCardholderName] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
+  const [securityCode, setSecurityCode] = useState("");
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -216,6 +236,12 @@ export default function BookingFlow() {
   const deliveryAvailable = listing?.offersDelivery === true;
   const listingPrice = Number(listing?.pricePerHour);
   const priceIsValid = Number.isFinite(listingPrice) && listingPrice > 0;
+  const rawSecurityDeposit = Number(listing?.securityDeposit ?? 0);
+  const securityDepositIsValid =
+    Number.isSafeInteger(rawSecurityDeposit) && rawSecurityDeposit >= 0;
+  const listingSecurityDeposit = securityDepositIsValid
+    ? rawSecurityDeposit
+    : 0;
   const rentalTotal =
     priceIsValid
       ? roundedCurrency(listingPrice * durationHours)
@@ -231,7 +257,9 @@ export default function BookingFlow() {
     configuredDeliveryFee >= 0
       ? configuredDeliveryFee
       : 0;
-  const total = roundedCurrency(rentalTotal + serviceFee + deliveryFee);
+  const total = roundedCurrency(
+    rentalTotal + serviceFee + deliveryFee + listingSecurityDeposit,
+  );
   const scheduleValid =
     Boolean(selection) &&
     dateIsValid &&
@@ -247,6 +275,18 @@ export default function BookingFlow() {
       deliveryAddress.trim().length > 0 &&
       Number.isFinite(configuredDeliveryFee) &&
       configuredDeliveryFee >= 0);
+  const paymentValid =
+    paymentMethod !== "test-card" ||
+    (cardNumber.replace(/\D/g, "") === demoCardNumber &&
+      cardholderName.trim().length > 0 &&
+      validDemoExpiry(expiryDate) &&
+      /^\d{3,4}$/.test(securityCode));
+  const paymentMethodLabel =
+    paymentMethod === "demo-mastercard"
+      ? "Demo Mastercard ending 8888"
+      : paymentMethod === "test-card"
+        ? `Test card ending ${cardNumber.replace(/\D/g, "").slice(-4)}`
+        : "Demo Visa ending 4242";
 
   const deliveryDescription = useMemo(() => {
     if (!listing || deliveryOption !== "delivery") return "";
@@ -255,6 +295,15 @@ export default function BookingFlow() {
       ? `Available within ${radius} km of the listing.`
       : "The host will confirm delivery arrangements.";
   }, [deliveryOption, listing]);
+
+  function selectDemoCard(method: "demo-visa" | "demo-mastercard") {
+    setPaymentMethod(method);
+    setCardNumber("");
+    setCardholderName("");
+    setExpiryDate("");
+    setSecurityCode("");
+    setActionError("");
+  }
 
   async function submitBooking(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -268,6 +317,12 @@ export default function BookingFlow() {
       setActionError("Choose a valid date and time on the listing page.");
       return;
     }
+    if (!securityDepositIsValid) {
+      setActionError(
+        "The security deposit amount on this listing is invalid. Please contact the host.",
+      );
+      return;
+    }
     if (user.uid === listing.ownerId) {
       setActionError("You can't book your own listing.");
       return;
@@ -277,6 +332,12 @@ export default function BookingFlow() {
         deliveryOption === "delivery"
           ? "Choose delivery and enter the address where the gear should be delivered."
           : "This listing doesn't offer the selected handover option.",
+      );
+      return;
+    }
+    if (!paymentValid) {
+      setActionError(
+        "Use the demo card number shown below and complete the sample card details.",
       );
       return;
     }
@@ -310,8 +371,21 @@ export default function BookingFlow() {
         ...latestListingSnapshot.data(),
         id: latestListingSnapshot.id,
       };
+      const latestSecurityDeposit = Number(
+        latestListing.securityDeposit ?? 0,
+      );
+      if (
+        !Number.isSafeInteger(latestSecurityDeposit) ||
+        latestSecurityDeposit < 0
+      ) {
+        setActionError(
+          "The security deposit amount on this listing is invalid. Please contact the host.",
+        );
+        return;
+      }
       const listingDetailsChanged =
         Number(latestListing.pricePerHour) !== Number(listing.pricePerHour) ||
+        latestSecurityDeposit !== listingSecurityDeposit ||
         Number(latestListing.deliveryFee || 0) !==
           Number(listing.deliveryFee || 0) ||
         latestListing.offersDelivery !== listing.offersDelivery ||
@@ -354,7 +428,7 @@ export default function BookingFlow() {
           ? Number(latestListing.deliveryFee || 0)
           : 0;
       const requestTotal = roundedCurrency(
-        rentalAmount + serviceAmount + deliveryAmount,
+        rentalAmount + serviceAmount + deliveryAmount + latestSecurityDeposit,
       );
       const userSnapshot = await firestore.getDoc(
         firestore.doc(db, "users", user.uid),
@@ -390,6 +464,7 @@ export default function BookingFlow() {
         rentalPrice: rentalAmount,
         serviceFee: serviceAmount,
         deliveryFee: deliveryAmount,
+        securityDeposit: latestSecurityDeposit,
         totalPrice: requestTotal,
         status: "pending",
         deliveryOption,
@@ -407,9 +482,15 @@ export default function BookingFlow() {
       setConfirmation({
         reference,
         total: requestTotal,
+        securityDeposit: latestSecurityDeposit,
         deliveryOption,
         deliveryAddress: deliveryOption === "delivery" ? deliveryAddress.trim() : "",
+        paymentMethod: paymentMethodLabel,
       });
+      setCardNumber("");
+      setCardholderName("");
+      setExpiryDate("");
+      setSecurityCode("");
     } catch (error) {
       console.error("Failed to submit booking request:", error);
       setActionError(
@@ -455,7 +536,7 @@ export default function BookingFlow() {
         </p>
         <a
           href={selection?.listingId ? `/listing/${selection.listingId}` : "/browse"}
-          className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-ocean-950 px-6 text-sm font-bold text-white no-underline transition hover:bg-ocean-800"
+          className="mt-6 inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full bg-ocean-950 px-6 text-sm font-bold text-white no-underline transition hover:bg-ocean-800"
         >
           {selection?.listingId ? "Back to listing" : "Browse gear"}
         </a>
@@ -532,6 +613,16 @@ export default function BookingFlow() {
                 {formatCurrency(confirmation.total)}
               </dd>
             </div>
+            {confirmation.securityDeposit > 0 && (
+              <div>
+                <dt className="text-xs font-bold uppercase tracking-wider text-muted">
+                  Includes refundable deposit
+                </dt>
+                <dd className="mt-1 font-extrabold text-ocean-950">
+                  {formatCurrency(confirmation.securityDeposit)}
+                </dd>
+              </div>
+            )}
             <div>
               <dt className="text-xs font-bold uppercase tracking-wider text-muted">
                 Handover
@@ -542,21 +633,30 @@ export default function BookingFlow() {
                   : "Pickup"}
               </dd>
             </div>
+            <div>
+              <dt className="text-xs font-bold uppercase tracking-wider text-muted">
+                Payment method · demo
+              </dt>
+              <dd className="mt-1 font-extrabold text-ocean-950">
+                {confirmation.paymentMethod}
+              </dd>
+            </div>
           </dl>
           <p className="rounded-2xl bg-[#f5f8f8] px-4 py-3 text-sm leading-6 text-muted">
-            This sends a request to the host; no payment is collected on this
-            page. You can review your booking in your profile.
+            This checkout is a prototype: no payment was processed, and card
+            details were not sent or saved. No security deposit was charged or
+            held. Your booking request is with the host.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <a
               href="/profile"
-              className="inline-flex min-h-12 flex-1 items-center justify-center rounded-full bg-accent px-6 text-sm font-extrabold text-white no-underline transition hover:brightness-95"
+              className="inline-flex min-h-12 flex-1 cursor-pointer items-center justify-center rounded-full bg-accent px-6 text-sm font-extrabold text-white no-underline transition hover:brightness-95"
             >
               View my bookings
             </a>
             <a
               href="/browse"
-              className="inline-flex min-h-12 flex-1 items-center justify-center rounded-full border border-line bg-white px-6 text-sm font-extrabold text-ocean-950 no-underline transition hover:bg-[#f8f9fa]"
+              className="inline-flex min-h-12 flex-1 cursor-pointer items-center justify-center rounded-full border border-line bg-white px-6 text-sm font-extrabold text-ocean-950 no-underline transition hover:bg-[#f8f9fa]"
             >
               Keep browsing
             </a>
@@ -591,13 +691,13 @@ export default function BookingFlow() {
         <button
           type="button"
           onClick={openLogin}
-          className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-accent px-6 text-sm font-extrabold text-white transition hover:brightness-95"
+          className="mt-6 inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full bg-accent px-6 text-sm font-extrabold text-white transition hover:brightness-95"
         >
           Sign in or create account
         </button>
         <a
           href={`/listing/${listing.id}`}
-          className="mt-4 block text-sm font-bold text-ocean-700 underline underline-offset-4"
+          className="mt-4 block cursor-pointer text-sm font-bold text-ocean-700 underline underline-offset-4"
         >
           Back to listing
         </a>
@@ -616,7 +716,7 @@ export default function BookingFlow() {
         </p>
         <a
           href={`/listing/${listing.id}`}
-          className="mt-6 inline-flex min-h-11 items-center justify-center rounded-full bg-ocean-950 px-6 text-sm font-bold text-white no-underline"
+          className="mt-6 inline-flex min-h-11 cursor-pointer items-center justify-center rounded-full bg-ocean-950 px-6 text-sm font-bold text-white no-underline"
         >
           Return to listing
         </a>
@@ -633,7 +733,7 @@ export default function BookingFlow() {
     <div className="mx-auto max-w-[1040px]">
       <a
         href={`/listing/${listing.id}`}
-        className="mb-5 inline-flex items-center gap-2 text-sm font-bold text-muted no-underline transition hover:text-ocean-950"
+        className="mb-5 inline-flex cursor-pointer items-center gap-2 text-sm font-bold text-muted no-underline transition hover:text-ocean-950"
       >
         <svg
           className="h-4 w-4"
@@ -649,14 +749,11 @@ export default function BookingFlow() {
       </a>
 
       <header className="mb-7">
-        <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-ocean-500">
-          Your next adventure
-        </p>
         <h1 className="mt-1 text-[30px] font-extrabold tracking-[-0.03em] text-ocean-950 sm:text-4xl">
           Booking summary
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-          Check your rental details, choose how to collect the gear, then send
+          Check your rental details, choose collection or drop-off, then send
           your request to the host.
         </p>
       </header>
@@ -730,7 +827,7 @@ export default function BookingFlow() {
                   Handover
                 </p>
                 <h2 className="mt-1 text-lg font-extrabold text-ocean-950">
-                  How would you like to get the gear?
+                  How would you like to receive the gear?
                 </h2>
               </div>
               <span className="hidden h-10 w-10 place-items-center rounded-full bg-ocean-50 text-ocean-700 sm:grid">
@@ -755,7 +852,7 @@ export default function BookingFlow() {
                     setDeliveryOption("pickup");
                     setActionError("");
                   }}
-                  className={`rounded-2xl border p-4 text-left transition ${
+                  className={`cursor-pointer rounded-2xl border p-4 text-left transition ${
                     deliveryOption === "pickup"
                       ? "border-ocean-700 bg-ocean-50/70 ring-1 ring-ocean-700"
                       : "border-line bg-white hover:border-ocean-300"
@@ -780,7 +877,7 @@ export default function BookingFlow() {
                     setDeliveryOption("delivery");
                     setActionError("");
                   }}
-                  className={`rounded-2xl border p-4 text-left transition ${
+                  className={`cursor-pointer rounded-2xl border p-4 text-left transition ${
                     deliveryOption === "delivery"
                       ? "border-ocean-700 bg-ocean-50/70 ring-1 ring-ocean-700"
                       : "border-line bg-white hover:border-ocean-300"
@@ -804,7 +901,7 @@ export default function BookingFlow() {
               )}
             </div>
             {deliveryOption === "delivery" && deliveryAvailable && (
-              <label className="mt-4 block">
+              <label className="mt-4 block cursor-pointer">
                 <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-ocean-950">
                   Delivery address
                 </span>
@@ -828,6 +925,168 @@ export default function BookingFlow() {
                 the host before booking.
               </p>
             )}
+          </section>
+
+          <section className="rounded-3xl border border-line bg-white p-5 shadow-sm sm:p-6">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-ocean-500">
+                Payment method
+              </p>
+              <h2 className="mt-1 text-lg font-extrabold text-ocean-950">
+                Choose a demo card
+              </h2>
+              <p className="mt-1 text-sm leading-6 text-muted">
+                Payment processing is not connected yet. These options are for
+                previewing the checkout flow only.
+              </p>
+            </div>
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {([
+                { id: "demo-visa", brand: "Demo Visa", lastFour: "4242" },
+                {
+                  id: "demo-mastercard",
+                  brand: "Demo Mastercard",
+                  lastFour: "8888",
+                },
+              ] as const).map((card) => (
+                <button
+                  key={card.id}
+                  type="button"
+                  aria-pressed={paymentMethod === card.id}
+                  onClick={() => {
+                    selectDemoCard(card.id);
+                  }}
+                  className={`cursor-pointer rounded-2xl border p-4 text-left transition ${
+                    paymentMethod === card.id
+                      ? "border-ocean-700 bg-ocean-50/70 ring-1 ring-ocean-700"
+                      : "border-line bg-white hover:border-ocean-300"
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-3">
+                    <span className="font-extrabold text-ocean-950">{card.brand}</span>
+                    <span className="rounded-full bg-ocean-100 px-2 py-1 text-[10px] font-extrabold uppercase tracking-wide text-ocean-800">
+                      Sample
+                    </span>
+                  </span>
+                  <span className="mt-2 block text-sm font-semibold text-muted">
+                    •••• {card.lastFour}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (paymentMethod === "test-card") {
+                  selectDemoCard("demo-visa");
+                } else {
+                  setPaymentMethod("test-card");
+                  setActionError("");
+                }
+              }}
+              className="mt-4 cursor-pointer text-sm font-bold text-ocean-700 underline decoration-ocean-300 underline-offset-4 hover:text-ocean-950"
+            >
+              {paymentMethod === "test-card"
+                ? "Use a sample card instead"
+                : "Add a test card"}
+            </button>
+
+            {paymentMethod === "test-card" && (
+              <div className="mt-4 grid gap-4 rounded-2xl border border-line bg-[#fbfcfc] p-4 sm:grid-cols-2">
+                <label className="block cursor-pointer sm:col-span-2">
+                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-ocean-950">
+                    Test card number
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={cardNumber}
+                    required
+                    maxLength={19}
+                    onChange={(event) => {
+                      const digits = event.target.value.replace(/\D/g, "").slice(0, 16);
+                      setCardNumber(digits.replace(/(\d{4})(?=\d)/g, "$1 "));
+                      setActionError("");
+                    }}
+                    placeholder="4242 4242 4242 4242"
+                    className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm text-ink outline-none transition focus:border-ocean-500 focus:ring-2 focus:ring-ocean-500/10"
+                  />
+                </label>
+                <label className="block cursor-pointer sm:col-span-2">
+                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-ocean-950">
+                    Cardholder name
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={cardholderName}
+                    required
+                    maxLength={80}
+                    onChange={(event) => {
+                      setCardholderName(event.target.value);
+                      setActionError("");
+                    }}
+                    placeholder="Demo User"
+                    className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm text-ink outline-none transition focus:border-ocean-500 focus:ring-2 focus:ring-ocean-500/10"
+                  />
+                </label>
+                <label className="block cursor-pointer">
+                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-ocean-950">
+                    Expiry date
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={expiryDate}
+                    required
+                    maxLength={5}
+                    onChange={(event) => {
+                      const digits = event.target.value.replace(/\D/g, "").slice(0, 4);
+                      setExpiryDate(
+                        digits.length > 2
+                          ? `${digits.slice(0, 2)}/${digits.slice(2)}`
+                          : digits,
+                      );
+                      setActionError("");
+                    }}
+                    placeholder="MM/YY"
+                    className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm text-ink outline-none transition focus:border-ocean-500 focus:ring-2 focus:ring-ocean-500/10"
+                  />
+                </label>
+                <label className="block cursor-pointer">
+                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-ocean-950">
+                    Security code
+                  </span>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={securityCode}
+                    required
+                    maxLength={4}
+                    onChange={(event) => {
+                      setSecurityCode(event.target.value.replace(/\D/g, "").slice(0, 4));
+                      setActionError("");
+                    }}
+                    placeholder="123"
+                    className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm text-ink outline-none transition focus:border-ocean-500 focus:ring-2 focus:ring-ocean-500/10"
+                  />
+                </label>
+                <p className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
+                  Demo only: use card number 4242 4242 4242 4242 with any future
+                  expiry and 3-4 digit code. Do not enter real card details.
+                </p>
+              </div>
+            )}
+
+            <p className="mt-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-5 text-blue-900">
+              No real payment is processed. Test card details stay in this page
+              only and are discarded; they are never sent to or saved by Paddlme.
+            </p>
           </section>
 
           <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-line bg-white p-4 shadow-sm sm:p-5">
@@ -870,6 +1129,14 @@ export default function BookingFlow() {
                   {formatCurrency(serviceFee)}
                 </span>
               </div>
+              {listingSecurityDeposit > 0 && (
+                <div className="flex justify-between gap-4">
+                  <span className="text-muted">Refundable security deposit</span>
+                  <span className="font-bold text-ink">
+                    {formatCurrency(listingSecurityDeposit)}
+                  </span>
+                </div>
+              )}
               {deliveryOption === "delivery" && (
                 <div className="flex justify-between gap-4">
                   <span className="text-muted">Delivery</span>
@@ -906,6 +1173,11 @@ export default function BookingFlow() {
                     : "The selected date or time is invalid. Return to the listing and choose another."}
               </p>
             )}
+            {!securityDepositIsValid && (
+              <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2.5 text-sm leading-5 text-amber-800">
+                The security deposit amount is invalid. Please contact the host.
+              </p>
+            )}
             {invalidDelivery && (
               <p className="mb-4 rounded-xl bg-amber-50 px-3 py-2.5 text-sm leading-5 text-amber-800">
                 The delivery fee is invalid. Please contact the host.
@@ -916,11 +1188,13 @@ export default function BookingFlow() {
               disabled={
                 submitting ||
                 !scheduleValid ||
+                !securityDepositIsValid ||
                 !deliveryValid ||
+                !paymentValid ||
                 !termsAccepted ||
                 invalidDelivery
               }
-              className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(241,106,65,0.2)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
+              className="cursor-pointer inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(241,106,65,0.2)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? (
                 <>
@@ -928,11 +1202,11 @@ export default function BookingFlow() {
                   Sending request…
                 </>
               ) : (
-                "Request to book"
+                "Complete demo checkout & send request"
               )}
             </button>
             <p className="mt-3 text-center text-xs leading-5 text-muted">
-              No payment is collected when you send this request.
+              Demo only · no payment or deposit hold will be processed.
             </p>
           </section>
         </aside>

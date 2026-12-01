@@ -222,6 +222,14 @@ const mapboxToken =
                 NZ$0 / hour
               </span>
             </div>
+            <div
+              id="security-deposit-row"
+              class="hidden items-center justify-between gap-3 border-b border-line py-3 text-sm"
+              aria-live="polite"
+            >
+              <span class="font-bold text-ocean-950">Refundable security deposit</span>
+              <span id="security-deposit-text" class="text-right font-extrabold text-ocean-700"></span>
+            </div>
 
             <!-- Description -->
             <div class="space-y-2.5">
@@ -351,9 +359,9 @@ const mapboxToken =
                     <path d="M20 6L9 17l-5-5"></path>
                   </svg>
                   <span>
-                    Refundable security deposit is placed as a card hold (not
-                    charged). It is automatically released once the host marks
-                    the gear returned.
+                    Some hosts set a refundable security deposit, shown
+                    separately from the rental rate. This demo does not charge
+                    or hold deposits; agree on handling directly with the host.
                   </span>
                 </div>
                 <div class="flex items-start gap-2.5">
@@ -773,6 +781,8 @@ const mapboxToken =
   const breadcrumbTitle = document.getElementById("breadcrumb-title")!;
   const categoryText = document.getElementById("listing-category-text")!;
   const priceRowText = document.getElementById("price-row-text")!;
+  const securityDepositRow = document.getElementById("security-deposit-row")!;
+  const securityDepositText = document.getElementById("security-deposit-text")!;
   const descEl = document.getElementById("listing-description")!;
   const mainImage = document.getElementById(
     "listing-main-image",
@@ -898,6 +908,8 @@ const mapboxToken =
   let hostProfileLoaded = false;
   let hostProfileLoadPromise: Promise<void> | null = null;
   let pricePerHour = 0;
+  let securityDeposit = 0;
+  let securityDepositIsValid = true;
   let map: any = null;
   let listingLng = 174.7762;
   let listingLat = -41.2865;
@@ -1420,7 +1432,12 @@ const mapboxToken =
 
     const total = hours * pricePerHour;
     calcHeadline.textContent = `NZ$${total.toFixed(0)} (${hours.toFixed(1)} hours)`;
-    calcSubtext.textContent = `NZ$${pricePerHour.toFixed(0)}/hr × ${hours.toFixed(1)} hrs. You can review the full total before requesting; no payment is collected here.`;
+    const depositNote = !securityDepositIsValid
+      ? " The security deposit amount needs confirmation from the host."
+      : securityDeposit > 0
+        ? ` A refundable security deposit of NZ$${securityDeposit.toFixed(0)} is shown separately.`
+        : "";
+    calcSubtext.textContent = `NZ$${pricePerHour.toFixed(0)}/hr × ${hours.toFixed(1)} hrs.${depositNote} You can review the full total before requesting; no payment is collected here.`;
   }
 
   renderTimeOptions();
@@ -1510,6 +1527,10 @@ const mapboxToken =
   function renderListing(data: any) {
     listing = data;
     pricePerHour = Number(data.pricePerHour || 0);
+    const rawSecurityDeposit = Number(data.securityDeposit ?? 0);
+    securityDepositIsValid =
+      Number.isSafeInteger(rawSecurityDeposit) && rawSecurityDeposit >= 0;
+    securityDeposit = securityDepositIsValid ? rawSecurityDeposit : 0;
 
     titleEl.textContent = data.title || "Untitled gear";
     breadcrumbTitle.textContent = data.title || "Listing";
@@ -1520,6 +1541,16 @@ const mapboxToken =
       : "WATER SPORTS";
     categoryText.textContent = `${cat} · ${data.location || "New Zealand"}`;
     priceRowText.textContent = `NZ$${pricePerHour.toFixed(0)} / hour`;
+    if (!securityDepositIsValid || securityDeposit > 0) {
+      securityDepositRow.classList.remove("hidden");
+      securityDepositRow.classList.add("flex");
+      securityDepositText.textContent = securityDepositIsValid
+        ? `NZ$${securityDeposit.toFixed(0)} · refundable`
+        : "Amount needs host confirmation";
+    } else {
+      securityDepositRow.classList.add("hidden");
+      securityDepositRow.classList.remove("flex");
+    }
 
     // Photos
     const images =
