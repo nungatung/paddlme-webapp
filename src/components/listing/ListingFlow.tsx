@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { User } from "firebase/auth";
 import type { Unsubscribe } from "firebase/firestore";
+import { Kayak, PersonStanding, Ship, Waves } from "lucide-react";
 
 type Category = "kayak" | "sup" | "jetSki";
 type ListingPhoto = { file: File; preview: string };
@@ -23,25 +24,21 @@ const categories: {
   value: Category;
   name: string;
   description: string;
-  mark: string;
 }[] = [
   {
     value: "kayak",
     name: "Kayak",
     description: "Single and double kayaks",
-    mark: "K",
   },
   {
     value: "sup",
     name: "SUP board",
     description: "Stand-up paddleboards",
-    mark: "S",
   },
   {
     value: "jetSki",
-    name: "Jet ski",
+    name: "Jet Ski",
     description: "Personal watercraft",
-    mark: "J",
   },
 ];
 
@@ -140,6 +137,7 @@ async function compressPhoto(file: File): Promise<File> {
 
 export default function ListingFlow() {
   const [user, setUser] = useState<User | null>(null);
+  const [profileImageUrl, setProfileImageUrl] = useState("");
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState("");
   const [step, setStep] = useState(0);
@@ -150,6 +148,7 @@ export default function ListingFlow() {
   const [featureDraft, setFeatureDraft] = useState("");
   const [photos, setPhotos] = useState<ListingPhoto[]>([]);
   const [pricePerHour, setPricePerHour] = useState("");
+  const [securityDeposit, setSecurityDeposit] = useState("");
   const [offersDelivery, setOffersDelivery] = useState(false);
   const [requiresPickup, setRequiresPickup] = useState(true);
   const [deliveryFee, setDeliveryFee] = useState("");
@@ -189,6 +188,7 @@ export default function ListingFlow() {
           auth,
           (nextUser) => {
             setUser(nextUser);
+            setProfileImageUrl(nextUser?.photoURL || "");
             setAuthLoading(false);
             setAuthError("");
           },
@@ -211,6 +211,33 @@ export default function ListingFlow() {
       unsubscribe?.();
     };
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [{ db }, firestore] = await Promise.all([
+          import("../../lib/firebase"),
+          import("firebase/firestore"),
+        ]);
+        const userSnapshot = await firestore.getDoc(
+          firestore.doc(db, "users", user.uid),
+        );
+        const imageUrl = userSnapshot.data()?.profileImageUrl;
+        if (!cancelled && typeof imageUrl === "string" && imageUrl.trim()) {
+          setProfileImageUrl(imageUrl);
+        }
+      } catch (error) {
+        console.error("Failed to load the listing user's profile image:", error);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   useEffect(() => {
     return () => {
@@ -344,6 +371,14 @@ export default function ListingFlow() {
         setStepError("Enter a whole-number hourly price of at least NZ$10.");
         return false;
       }
+      if (
+        securityDeposit.trim() &&
+        (!Number.isSafeInteger(Number(securityDeposit)) ||
+          Number(securityDeposit) < 0)
+      ) {
+        setStepError("Enter a valid whole-number security deposit.");
+        return false;
+      }
     }
     if (step === 4 && !offersDelivery && !requiresPickup) {
       setStepError("Choose at least one way for renters to receive the equipment.");
@@ -391,6 +426,13 @@ export default function ListingFlow() {
       [description.trim().length >= 50, 1, "Add a description of at least 50 characters."],
       [photos.length > 0, 2, "Add at least one listing photo."],
       [Number.isInteger(Number(pricePerHour)) && Number(pricePerHour) >= 10, 3, "Enter a whole-number hourly price of at least NZ$10."],
+      [
+        !securityDeposit.trim() ||
+          (Number.isSafeInteger(Number(securityDeposit)) &&
+            Number(securityDeposit) >= 0),
+        3,
+        "Enter a valid whole-number security deposit.",
+      ],
       [offersDelivery || requiresPickup, 4, "Choose at least one handover option."],
       [
         !offersDelivery ||
@@ -471,6 +513,9 @@ export default function ListingFlow() {
         description: description.trim(),
         category,
         pricePerHour: Number(pricePerHour),
+        securityDeposit: securityDeposit.trim()
+          ? Number(securityDeposit)
+          : 0,
         imageUrls,
         location: placeLabel(selectedLocation),
         nearestLocation: beachName.trim(),
@@ -556,10 +601,10 @@ export default function ListingFlow() {
         </p>
         {authError && <p className="mx-auto mt-4 max-w-md text-sm font-semibold text-red-700" role="alert">{authError}</p>}
         <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <button type="button" data-auth="login" className="rounded-full bg-ocean-950 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-ocean-800">
+          <button type="button" data-auth="login" className="cursor-pointer rounded-full bg-ocean-950 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-ocean-800">
             Log in
           </button>
-          <button type="button" data-auth="signup" className="rounded-full border border-line bg-white px-6 py-3 text-sm font-bold text-ink transition-colors hover:bg-[#f6f8f9]">
+          <button type="button" data-auth="signup" className="cursor-pointer rounded-full border border-line bg-white px-6 py-3 text-sm font-bold text-ink transition-colors hover:bg-[#f6f8f9]">
             Create account
           </button>
         </div>
@@ -577,10 +622,10 @@ export default function ListingFlow() {
           {title} is published and available for renters to discover.
         </p>
         <div className="mt-7 flex flex-wrap justify-center gap-3">
-          <a href={`/listing/${encodeURIComponent(publishedId)}`} className="rounded-full bg-ocean-950 px-6 py-3 text-sm font-bold text-white no-underline hover:bg-ocean-800">
+          <a href={`/listing/${encodeURIComponent(publishedId)}`} className="cursor-pointer rounded-full bg-ocean-950 px-6 py-3 text-sm font-bold text-white no-underline hover:bg-ocean-800">
             View listing
           </a>
-          <a href="/profile" className="rounded-full border border-line px-6 py-3 text-sm font-bold text-ink no-underline hover:bg-[#f6f8f9]">
+          <a href="/profile" className="cursor-pointer rounded-full border border-line px-6 py-3 text-sm font-bold text-ink no-underline hover:bg-[#f6f8f9]">
             Go to profile
           </a>
         </div>
@@ -592,7 +637,6 @@ export default function ListingFlow() {
     <form onSubmit={publishListing} className="grid items-start gap-5 lg:grid-cols-[270px_minmax(0,1fr)]">
       <aside className="rounded-3xl border border-line bg-white p-4 shadow-sm lg:sticky lg:top-24">
         <div className="px-3 pb-4 pt-2">
-          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-ocean-500">Share the waves</p>
           <p className="mt-1 text-lg font-extrabold text-ocean-950">Create a listing</p>
         </div>
         <ol className="grid grid-cols-4 gap-1 sm:grid-cols-8 lg:grid-cols-1 lg:gap-1">
@@ -612,10 +656,10 @@ export default function ListingFlow() {
                   aria-current={index === step ? "step" : undefined}
                   className={`flex w-full flex-col items-center gap-1 rounded-xl px-2 py-2 text-center transition-colors lg:flex-row lg:gap-3 lg:px-3 lg:py-2.5 lg:text-left ${
                     state === "current"
-                      ? "bg-ocean-50 text-ocean-950"
+                      ? "cursor-default bg-ocean-50 text-ocean-950"
                       : state === "complete"
-                        ? "text-emerald-800 hover:bg-emerald-50"
-                        : "text-muted"
+                        ? "cursor-pointer text-emerald-800 hover:bg-emerald-50"
+                        : "cursor-default text-muted"
                   }`}
                 >
                   <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-extrabold ${
@@ -637,7 +681,7 @@ export default function ListingFlow() {
         <div className="mt-4 hidden rounded-2xl bg-[#f7f9fa] p-4 lg:block">
           <div className="flex items-center gap-3">
             <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-ocean-50 text-sm font-extrabold text-ocean-700">
-              {user.photoURL ? <img src={user.photoURL} alt="" className="h-full w-full object-cover" /> : getInitial(user)}
+              {profileImageUrl ? <img src={profileImageUrl} alt="" className="h-full w-full object-cover" /> : getInitial(user)}
             </span>
             <div className="min-w-0">
               <p className="truncate text-xs font-extrabold text-ocean-950">{user.displayName || "Your account"}</p>
@@ -656,7 +700,7 @@ export default function ListingFlow() {
               <h2 className="mt-1 text-2xl font-extrabold tracking-tight text-ocean-950 sm:text-[28px]">{stepHeading(step)}</h2>
               <p className="mt-2 max-w-xl text-sm leading-6 text-muted">{stepSubtitle(step)}</p>
             </div>
-            <a href="/profile" className="shrink-0 rounded-full px-3 py-2 text-sm font-bold text-muted no-underline transition-colors hover:bg-[#f6f8f9] hover:text-ink">Exit</a>
+            <a href="/profile" className="shrink-0 cursor-pointer rounded-full px-3 py-2 text-sm font-bold text-muted no-underline transition-colors hover:bg-[#f6f8f9] hover:text-ink">Exit</a>
           </div>
         </header>
 
@@ -680,16 +724,16 @@ export default function ListingFlow() {
                       setCategory(item.value);
                       setStepError("");
                     }}
-                    className={`group rounded-2xl border p-5 text-left transition-all hover:-translate-y-0.5 ${
+                    className={`group cursor-pointer rounded-2xl border p-5 text-left transition-all hover:-translate-y-0.5 ${
                       selected
                         ? "border-ocean-600 bg-ocean-50 shadow-[0_8px_24px_rgba(0,73,102,0.10)]"
                         : "border-line bg-white hover:border-ocean-300 hover:bg-[#fbfcfc]"
                     }`}
                   >
-                    <span className={`grid h-12 w-12 place-items-center rounded-2xl text-lg font-black ${
+                    <span className={`grid h-12 w-12 place-items-center rounded-2xl ${
                       selected ? "bg-ocean-700 text-white" : "bg-[#f1f5f6] text-ocean-700"
                     }`}>
-                      {item.mark}
+                      <CategoryIcon category={item.value} />
                     </span>
                     <span className="mt-5 block text-base font-extrabold text-ocean-950">{item.name}</span>
                     <span className="mt-1 block text-sm leading-5 text-muted">{item.description}</span>
@@ -722,7 +766,7 @@ export default function ListingFlow() {
                     {features.map((feature) => (
                       <li key={feature} className="inline-flex items-center gap-2 rounded-full border border-line bg-[#f8fafb] py-1.5 pl-3 pr-1.5 text-sm font-semibold text-ink">
                         {feature}
-                        <button type="button" onClick={() => setFeatures((current) => current.filter((item) => item !== feature))} className="grid h-6 w-6 place-items-center rounded-full text-muted hover:bg-red-50 hover:text-red-700" aria-label={`Remove ${feature}`}>×</button>
+                        <button type="button" onClick={() => setFeatures((current) => current.filter((item) => item !== feature))} className="grid h-6 w-6 cursor-pointer place-items-center rounded-full text-muted hover:bg-red-50 hover:text-red-700" aria-label={`Remove ${feature}`}>×</button>
                       </li>
                     ))}
                   </ul>
@@ -734,7 +778,7 @@ export default function ListingFlow() {
                       addFeature();
                     }
                   }} maxLength={80} placeholder="e.g. Life jacket" className="auth-input min-w-0 flex-1" aria-label="Included item" />
-                  <button type="button" onClick={addFeature} disabled={!featureDraft.trim() || features.length >= 12} className="rounded-xl bg-ocean-950 px-5 text-sm font-bold text-white transition-colors hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-40">Add</button>
+                  <button type="button" onClick={addFeature} disabled={!featureDraft.trim() || features.length >= 12} className="cursor-pointer rounded-xl bg-ocean-950 px-5 text-sm font-bold text-white transition-colors hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-40">Add</button>
                 </div>
               </div>
             </div>
@@ -756,7 +800,7 @@ export default function ListingFlow() {
                     {index === 0 && (
                       <figcaption className="absolute bottom-3 left-3 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-extrabold text-ocean-950 shadow-sm">★ Cover</figcaption>
                     )}
-                    <button type="button" onClick={() => removePhoto(index)} aria-label={`Remove photo ${index + 1}`} className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-ocean-950/75 text-lg text-white opacity-100 transition-opacity hover:bg-red-700 sm:opacity-0 sm:group-hover:opacity-100">×</button>
+                    <button type="button" onClick={() => removePhoto(index)} aria-label={`Remove photo ${index + 1}`} className="absolute right-2 top-2 grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-ocean-950/75 text-lg text-white opacity-100 transition-opacity hover:bg-red-700 sm:opacity-0 sm:group-hover:opacity-100">×</button>
                   </figure>
                 ))}
                 {photos.length < 5 && (
@@ -795,13 +839,41 @@ export default function ListingFlow() {
                   className="min-w-0 flex-1 rounded-r-xl border-0 bg-transparent px-4 py-4 text-xl font-extrabold text-ink outline-none focus:ring-0"
                 />
               </div>
+              <div className="mt-5">
+                <label htmlFor="listing-security-deposit" className="block cursor-pointer text-sm font-extrabold text-ink">
+                  Refundable security deposit <span className="font-semibold text-muted">(optional)</span>
+                </label>
+                <p className="mt-1 text-xs leading-5 text-muted">
+                  Recommended to help protect your gear. It is separate from
+                  your hourly rate and shown to renters as a refundable amount.
+                </p>
+                <div className="mt-3 flex min-w-0 items-center rounded-xl border border-line bg-white transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25">
+                  <span className="shrink-0 border-r border-line px-4 py-4 text-base font-bold text-ink">NZ$</span>
+                  <input
+                    id="listing-security-deposit"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    value={securityDeposit}
+                    onChange={(event) =>
+                      setSecurityDeposit(event.target.value.replace(/\D/g, ""))
+                    }
+                    placeholder="100"
+                    aria-label="Optional refundable security deposit in New Zealand dollars"
+                    className="min-w-0 flex-1 rounded-r-xl border-0 bg-transparent px-4 py-4 text-xl font-extrabold text-ink outline-none focus:ring-0"
+                  />
+                </div>
+                <p className="mt-2 text-xs text-muted">
+                  Leave blank if you do not require a deposit.
+                </p>
+              </div>
               <div className="mt-8 rounded-2xl border border-emerald-100 bg-emerald-50/70 p-5">
-                <p className="text-sm font-extrabold text-emerald-950">A few local pricing guideposts</p>
+                <p className="text-sm font-extrabold text-emerald-950">A few pricing guideposts for you reference</p>
                 <ul className="mt-3 space-y-2 text-sm leading-5 text-emerald-900">
                   <li className="flex gap-2"><span className="text-emerald-600">•</span>Single kayaks: around NZ$30–40/hour</li>
                   <li className="flex gap-2"><span className="text-emerald-600">•</span>Double kayaks: around NZ$40–50/hour</li>
                   <li className="flex gap-2"><span className="text-emerald-600">•</span>SUP boards: around NZ$30–35/hour</li>
-                  <li className="flex gap-2"><span className="text-emerald-600">•</span>Jet skis: around NZ$160–200/hour</li>
+                  <li className="flex gap-2"><span className="text-emerald-600">•</span>Jet Skis: around NZ$160–200/hour</li>
                 </ul>
               </div>
             </div>
@@ -885,9 +957,9 @@ export default function ListingFlow() {
                       <p className="mt-1 text-xs text-muted">Choose dates up to one year ahead.</p>
                     </div>
                     <div className="flex items-center gap-1">
-                      <button type="button" onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() - 1, 1))} disabled={calendarMonth.getFullYear() === new Date().getFullYear() && calendarMonth.getMonth() === new Date().getMonth()} className="grid h-9 w-9 place-items-center rounded-full text-xl text-muted hover:bg-[#f6f8f9] disabled:opacity-30" aria-label="Previous month">‹</button>
+                      <button type="button" onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() - 1, 1))} disabled={calendarMonth.getFullYear() === new Date().getFullYear() && calendarMonth.getMonth() === new Date().getMonth()} className="grid h-9 w-9 cursor-pointer place-items-center rounded-full text-xl text-muted hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-30" aria-label="Previous month">‹</button>
                       <p className="min-w-32 text-center text-sm font-extrabold text-ocean-950">{formatMonth(calendarMonth)}</p>
-                      <button type="button" onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() + 1, 1))} disabled={calendarMonth >= new Date(new Date().getFullYear(), new Date().getMonth() + 12, 1)} className="grid h-9 w-9 place-items-center rounded-full text-xl text-muted hover:bg-[#f6f8f9] disabled:opacity-30" aria-label="Next month">›</button>
+                      <button type="button" onClick={() => setCalendarMonth((month) => new Date(month.getFullYear(), month.getMonth() + 1, 1))} disabled={calendarMonth >= new Date(new Date().getFullYear(), new Date().getMonth() + 12, 1)} className="grid h-9 w-9 cursor-pointer place-items-center rounded-full text-xl text-muted hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-30" aria-label="Next month">›</button>
                     </div>
                   </div>
                   <div className="mt-4 grid grid-cols-7 gap-1 text-center">
@@ -909,12 +981,12 @@ export default function ListingFlow() {
                           onClick={() => toggleUnavailableDate(value)}
                           className={`mx-auto grid h-9 w-9 place-items-center rounded-full text-xs font-bold transition-colors ${
                             !inMonth || !todayOrLater || !withinRange
-                              ? "cursor-default text-gray-300"
+                              ? "cursor-not-allowed text-gray-300"
                               : selected
-                                ? "bg-red-600 text-white"
+                                ? "cursor-pointer bg-red-600 text-white"
                                 : value === getLocalDateValue(new Date())
-                                  ? "bg-ocean-100 text-ocean-900 ring-1 ring-ocean-500"
-                                  : "text-ink hover:bg-ocean-50"
+                                  ? "cursor-pointer bg-ocean-100 text-ocean-900 ring-1 ring-ocean-500"
+                                  : "cursor-pointer text-ink hover:bg-ocean-50"
                           }`}
                           aria-label={`${formatDate(value)}${selected ? " unavailable" : ""}`}
                         >
@@ -938,7 +1010,7 @@ export default function ListingFlow() {
                           return getLocalDateValue(date);
                         });
                         setUnavailableDates((current) => [...new Set([...current, ...nextSeven])].sort());
-                      }} className="rounded-full border border-line px-3 py-1.5 text-xs font-bold text-ink hover:bg-[#f6f8f9]">Block next 7 days</button>
+                      }} className="cursor-pointer rounded-full border border-line px-3 py-1.5 text-xs font-bold text-ink hover:bg-[#f6f8f9]">Block next 7 days</button>
                       <button type="button" onClick={() => {
                         const today = new Date();
                         const weekends: string[] = [];
@@ -948,9 +1020,9 @@ export default function ListingFlow() {
                           if (date.getDay() === 0 || date.getDay() === 6) weekends.push(getLocalDateValue(date));
                         }
                         setUnavailableDates((current) => [...new Set([...current, ...weekends])].sort());
-                      }} className="rounded-full border border-line px-3 py-1.5 text-xs font-bold text-ink hover:bg-[#f6f8f9]">Block weekends</button>
+                      }} className="cursor-pointer rounded-full border border-line px-3 py-1.5 text-xs font-bold text-ink hover:bg-[#f6f8f9]">Block weekends</button>
                       {unavailableDates.length > 0 && (
-                        <button type="button" onClick={() => setUnavailableDates([])} className="rounded-full border border-red-200 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50">Clear</button>
+                        <button type="button" onClick={() => setUnavailableDates([])} className="cursor-pointer rounded-full border border-red-200 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50">Clear</button>
                       )}
                     </div>
                   </div>
@@ -999,7 +1071,7 @@ export default function ListingFlow() {
                           setLocationQuery(placeLabel(place));
                           setSuggestions([]);
                           setLocationSearchError("");
-                        }} className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[#f6f8f9]">
+                        }} className="flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[#f6f8f9]">
                           <span className="mt-0.5 text-ocean-500" aria-hidden="true">⌖</span>
                           <span>
                             <span className="block text-sm font-bold text-ocean-950">{place.name || placeLabel(place)}</span>
@@ -1054,6 +1126,7 @@ export default function ListingFlow() {
                   )}
                   <div className="mt-6 grid gap-4 border-t border-line pt-5 sm:grid-cols-2">
                     <ReviewDetail label="Handover" value={offersDelivery ? requiresPickup ? "Pickup or delivery" : "Delivery only" : "Pickup only"} />
+                    {Number(securityDeposit) > 0 && <ReviewDetail label="Refundable security deposit" value={formatPrice(securityDeposit)} />}
                     {offersDelivery && deliveryFee && <ReviewDetail label="Delivery fee" value={formatPrice(deliveryFee)} />}
                     {offersDelivery && deliveryRadius && <ReviewDetail label="Delivery radius" value={`${deliveryRadius} km`} />}
                     <ReviewDetail label="Availability" value={availableEveryDay ? "Available every day" : `${unavailableDates.length} blocked date${unavailableDates.length === 1 ? "" : "s"}`} />
@@ -1081,16 +1154,16 @@ export default function ListingFlow() {
 
         <footer className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-line bg-white/95 px-5 py-4 backdrop-blur sm:px-8">
           {step === 0 ? (
-            <a href="/profile" className="rounded-full px-4 py-2.5 text-sm font-bold text-muted no-underline transition-colors hover:bg-[#f6f8f9] hover:text-ink">Cancel</a>
+            <a href="/profile" className="cursor-pointer rounded-full px-4 py-2.5 text-sm font-bold text-muted no-underline transition-colors hover:bg-[#f6f8f9] hover:text-ink">Cancel</a>
           ) : (
-            <button type="button" disabled={publishing} onClick={movePrevious} className="rounded-full border border-line px-5 py-2.5 text-sm font-bold text-ink transition-colors hover:bg-[#f6f8f9] disabled:opacity-50">Back</button>
+            <button type="button" disabled={publishing} onClick={movePrevious} className="cursor-pointer rounded-full border border-line px-5 py-2.5 text-sm font-bold text-ink transition-colors hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-50">Back</button>
           )}
           {step < steps.length - 1 ? (
-            <button type="button" onClick={moveNext} className="inline-flex items-center gap-2 rounded-full bg-ocean-950 px-6 py-3 text-sm font-extrabold text-white transition-colors hover:bg-ocean-800">
+            <button type="button" onClick={moveNext} className="cursor-pointer inline-flex items-center gap-2 rounded-full bg-ocean-950 px-6 py-3 text-sm font-extrabold text-white transition-colors hover:bg-ocean-800">
               Continue <span aria-hidden="true">→</span>
             </button>
           ) : (
-            <button type="submit" disabled={publishing} className="inline-flex items-center gap-2 rounded-full bg-ocean-700 px-6 py-3 text-sm font-extrabold text-white transition-colors hover:bg-ocean-800 disabled:cursor-wait disabled:opacity-60">
+            <button type="submit" disabled={publishing} className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-ocean-700 px-6 py-3 text-sm font-extrabold text-white transition-colors hover:bg-ocean-800 disabled:cursor-wait disabled:opacity-60">
               {publishing ? "Publishing…" : "Publish listing"}
               {!publishing && <span aria-hidden="true">↗</span>}
             </button>
@@ -1112,6 +1185,23 @@ function stepHeading(step: number): string {
     "Where is the equipment?",
     "Review your listing",
   ][step];
+}
+
+function CategoryIcon({ category }: { category: Category }) {
+  if (category === "kayak") {
+    return <Kayak className="h-8 w-8" aria-hidden="true" />;
+  }
+
+  if (category === "sup") {
+    return (
+      <span className="relative block h-8 w-8" aria-hidden="true">
+        <PersonStanding className="absolute inset-x-0 top-0 mx-auto h-6 w-6" />
+        <Waves className="absolute inset-x-0 bottom-0 mx-auto h-4 w-7" />
+      </span>
+    );
+  }
+
+  return <Ship className="h-8 w-8" aria-hidden="true" />;
 }
 
 function stepSubtitle(step: number): string {
@@ -1191,7 +1281,7 @@ function EditStepButton({
   onClick: () => void;
 }) {
   return (
-    <button type="button" onClick={onClick} className="flex items-center justify-between rounded-xl border border-line bg-white px-3 py-2.5 text-left text-xs font-bold text-ink transition-colors hover:border-ocean-400 hover:bg-ocean-50">
+    <button type="button" onClick={onClick} className="cursor-pointer flex items-center justify-between rounded-xl border border-line bg-white px-3 py-2.5 text-left text-xs font-bold text-ink transition-colors hover:border-ocean-400 hover:bg-ocean-50">
       {label}<span className="text-ocean-600" aria-hidden="true">→</span>
     </button>
   );

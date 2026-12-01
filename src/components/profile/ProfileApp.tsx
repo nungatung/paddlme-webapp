@@ -339,12 +339,70 @@ export default function ProfileApp() {
                     firestore.orderBy("createdAt", "desc"),
                   ),
                 );
+                const reviewRecords: RecordWithId[] = reviewSnapshot.docs.map((item) => ({
+                  id: item.id,
+                  ...item.data(),
+                }));
+                const reviewerIds = [
+                  ...new Set(
+                    reviewRecords.flatMap((review) =>
+                      typeof review.reviewerId === "string" &&
+                      (!displayText(review.reviewerImageUrl) ||
+                        !displayText(review.reviewerName) ||
+                        displayText(review.reviewerName) === "Paddlme member")
+                        ? [review.reviewerId]
+                        : [],
+                    ),
+                  ),
+                ];
+                const reviewerProfiles = await Promise.all(
+                  reviewerIds.map(async (reviewerId) => {
+                    try {
+                      const reviewerSnapshot = await firestore.getDoc(
+                        firestore.doc(db, "users", reviewerId),
+                      );
+                      const reviewerData = reviewerSnapshot.data() || {};
+                      return [
+                        reviewerId,
+                        {
+                          name: displayText(reviewerData.name),
+                          imageUrl: displayText(
+                            reviewerData.profileImageUrl,
+                            displayText(reviewerData.photoURL),
+                          ),
+                        },
+                      ] as const;
+                    } catch (error) {
+                      console.error("Failed to load reviewer profile:", error);
+                      return [reviewerId, { name: "", imageUrl: "" }] as const;
+                    }
+                  }),
+                );
                 if (!cancelled && version === loadVersion) {
+                  const profilesById = new Map(reviewerProfiles);
                   setReviews(
-                    reviewSnapshot.docs.map((item) => ({
-                      id: item.id,
-                      ...item.data(),
-                    })),
+                    reviewRecords.map((review) => {
+                      const reviewerProfile =
+                        typeof review.reviewerId === "string"
+                          ? profilesById.get(review.reviewerId)
+                          : undefined;
+                      const savedReviewerName = displayText(review.reviewerName);
+                      return {
+                        ...review,
+                        reviewerName:
+                          !savedReviewerName ||
+                          savedReviewerName === "Paddlme member"
+                            ? displayText(
+                                reviewerProfile?.name,
+                                savedReviewerName || "Paddlme member",
+                              )
+                            : savedReviewerName,
+                        reviewerImageUrl: displayText(
+                          review.reviewerImageUrl,
+                          reviewerProfile?.imageUrl,
+                        ),
+                      };
+                    }),
                   );
                 }
               } catch (error) {
@@ -710,7 +768,7 @@ export default function ProfileApp() {
                 <span className="text-xs text-muted">JPG, PNG or WebP · up to 5 MB</span>
               </div>
               <div>
-                <label htmlFor="profile-edit-name" className="mb-1.5 block text-sm font-bold text-ink">
+                <label htmlFor="profile-edit-name" className="mb-1.5 block cursor-pointer text-sm font-bold text-ink">
                   Full name
                 </label>
                 <input
@@ -723,7 +781,7 @@ export default function ProfileApp() {
                 />
               </div>
               <div>
-                <label htmlFor="profile-edit-location" className="mb-1.5 block text-sm font-bold text-ink">
+                <label htmlFor="profile-edit-location" className="mb-1.5 block cursor-pointer text-sm font-bold text-ink">
                   Location
                 </label>
                 <input
@@ -736,7 +794,7 @@ export default function ProfileApp() {
                 />
               </div>
               <div>
-                <label htmlFor="profile-edit-bio" className="mb-1.5 block text-sm font-bold text-ink">
+                <label htmlFor="profile-edit-bio" className="mb-1.5 block cursor-pointer text-sm font-bold text-ink">
                   About you
                 </label>
                 <textarea
@@ -800,10 +858,10 @@ export default function ProfileApp() {
             Log in to see your profile, reviews, rentals and listings—or create an account to get started.
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
-            <button type="button" data-auth="login" className="rounded-full bg-ocean-950 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-ocean-800">
+            <button type="button" data-auth="login" className="cursor-pointer rounded-full bg-ocean-950 px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-ocean-800">
               Log in
             </button>
-            <button type="button" data-auth="signup" className="rounded-full border border-line bg-white px-6 py-3 text-sm font-bold text-ink transition-colors hover:bg-[#f6f8f9]">
+            <button type="button" data-auth="signup" className="cursor-pointer rounded-full border border-line bg-white px-6 py-3 text-sm font-bold text-ink transition-colors hover:bg-[#f6f8f9]">
               Create account
             </button>
           </div>
@@ -860,7 +918,7 @@ export default function ProfileApp() {
                 </button>
                 <a
                   href="#profile-reviews"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-accent/20 bg-accent/10 px-4 py-2.5 text-sm font-extrabold text-ocean-950 no-underline transition-colors hover:bg-accent/15"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-accent/20 bg-accent/10 px-4 py-2.5 text-sm font-extrabold text-ocean-950 no-underline transition-colors hover:bg-accent/15"
                 >
                   <span className="whitespace-nowrap text-accent" aria-label={`${shownRating.toFixed(1)} out of 5 stars`}>
                     {shownRating ? stars(shownRating) : "☆☆☆☆☆"}
@@ -1037,7 +1095,7 @@ export default function ProfileApp() {
                       : "Your rental history will show here"
                 }
                 action={
-                  <a href="/browse" className="mt-4 inline-flex rounded-full bg-ocean-950 px-5 py-2.5 text-sm font-bold text-white no-underline hover:bg-ocean-800">
+                  <a href="/browse" className="mt-4 inline-flex cursor-pointer rounded-full bg-ocean-950 px-5 py-2.5 text-sm font-bold text-white no-underline hover:bg-ocean-800">
                     Browse gear
                   </a>
                 }
@@ -1061,7 +1119,7 @@ export default function ProfileApp() {
               <span className="rounded-full bg-ocean-50 px-3 py-1 text-xs font-extrabold text-ocean-700">
                 {listings.length} {listings.length === 1 ? "listing" : "listings"}
               </span>
-              <a href="/list" className="rounded-full bg-ocean-950 px-4 py-2 text-xs font-bold text-white no-underline transition-colors hover:bg-ocean-800">
+              <a href="/list" className="cursor-pointer rounded-full bg-ocean-950 px-4 py-2 text-xs font-bold text-white no-underline transition-colors hover:bg-ocean-800">
                 Add listing
               </a>
             </div>
@@ -1080,7 +1138,7 @@ export default function ProfileApp() {
                 const image = displayText(images[0], "/kayaking.webp");
                 const available = item.isAvailable !== false;
                 return (
-                  <a key={item.id} href={`/listing/${encodeURIComponent(item.id)}`} className="group overflow-hidden rounded-2xl border border-line bg-white text-left no-underline transition-all hover:-translate-y-0.5 hover:border-ocean-500 hover:shadow-[0_10px_24px_rgba(0,37,58,0.10)]">
+                  <a key={item.id} href={`/listing/${encodeURIComponent(item.id)}`} className="group cursor-pointer overflow-hidden rounded-2xl border border-line bg-white text-left no-underline transition-all hover:-translate-y-0.5 hover:border-ocean-500 hover:shadow-[0_10px_24px_rgba(0,37,58,0.10)]">
                     <div className="relative aspect-[16/10] overflow-hidden bg-ocean-50">
                       <img src={image} alt={title} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
                       <span className="absolute left-2.5 top-2.5 rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-ocean-950 shadow-sm">
@@ -1126,13 +1184,18 @@ export default function ProfileApp() {
             ) : (
               reviews.map((review) => {
                 const reviewer = displayText(review.reviewerName, "Paddlme member");
+                const reviewerImage = displayText(review.reviewerImageUrl);
                 const reviewRating = Math.min(5, Math.max(0, Number(review.rating) || 0));
                 const comment = displayText(review.comment);
                 return (
                   <article key={review.id} className="rounded-2xl border border-line bg-white p-4 sm:p-5">
                     <div className="flex items-start gap-3">
-                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-ocean-50 text-sm font-extrabold text-ocean-700">
-                        {reviewer.trim().charAt(0).toUpperCase() || "P"}
+                      <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-ocean-50 text-sm font-extrabold text-ocean-700">
+                        {reviewerImage ? (
+                          <img src={reviewerImage} alt={`${reviewer}'s profile picture`} className="h-full w-full object-cover" />
+                        ) : (
+                          reviewer.trim().charAt(0).toUpperCase() || "P"
+                        )}
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -1153,20 +1216,7 @@ export default function ProfileApp() {
           </div>
         </section>
 
-        <section className="flex flex-col items-start justify-between gap-4 rounded-3xl bg-ocean-950 p-5 text-white sm:flex-row sm:items-center sm:p-7">
-          <div>
-            <p className="text-sm font-extrabold">Account settings</p>
-            <p className="mt-1 text-sm text-white/70">Update your public profile or sign out of Paddlme.</p>
-          </div>
-          <div className="flex gap-2">
-            <button type="button" onClick={openEditProfile} className="cursor-pointer rounded-full border border-white/25 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-white/10">
-              Edit profile
-            </button>
-            <button type="button" data-auth-signout className="cursor-pointer rounded-full bg-white px-4 py-2.5 text-sm font-bold text-ocean-950 transition-colors hover:bg-ocean-50">
-              Sign out
-            </button>
-          </div>
-        </section>
+        
       </div>
 
       {editModal}
@@ -1179,12 +1229,12 @@ export default function ProfileApp() {
             <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-muted">Booking request</p>
             <h2 id="decline-title" className="mt-1 text-xl font-extrabold text-ocean-950">Decline this booking?</h2>
             <p className="mt-2 text-sm leading-6 text-muted">Add a reason for the renter. If left blank, we’ll use “Not available”.</p>
-            <label htmlFor="decline-reason" className="mt-5 block text-sm font-bold text-ink">Reason (optional)</label>
+            <label htmlFor="decline-reason" className="mt-5 block cursor-pointer text-sm font-bold text-ink">Reason (optional)</label>
             <textarea id="decline-reason" value={declineReason} onChange={(event) => setDeclineReason(event.target.value)} maxLength={300} rows={3} className="auth-input mt-2 resize-y" />
             {actionError && <p className="mt-3 text-sm font-semibold text-red-700" role="alert">{actionError}</p>}
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setDeclineBooking(null)} className="rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9]">Keep request</button>
-              <button type="button" disabled={actionBusy === declineBooking.id} onClick={() => void confirmDecline()} className="rounded-full bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-60">
+              <button type="button" onClick={() => setDeclineBooking(null)} className="cursor-pointer rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9]">Keep request</button>
+              <button type="button" disabled={actionBusy === declineBooking.id} onClick={() => void confirmDecline()} className="cursor-pointer rounded-full bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60">
                 {actionBusy === declineBooking.id ? "Declining…" : "Decline request"}
               </button>
             </div>
@@ -1202,8 +1252,8 @@ export default function ProfileApp() {
             <p className="mt-2 text-sm leading-6 text-muted">Has the equipment been returned in good condition? This marks the rental completed.</p>
             {actionError && <p className="mt-3 text-sm font-semibold text-red-700" role="alert">{actionError}</p>}
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={() => setReturnBooking(null)} className="rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9]">Cancel</button>
-              <button type="button" disabled={actionBusy === returnBooking.id} onClick={() => void confirmReturn()} className="rounded-full bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-60">
+              <button type="button" onClick={() => setReturnBooking(null)} className="cursor-pointer rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9]">Cancel</button>
+              <button type="button" disabled={actionBusy === returnBooking.id} onClick={() => void confirmReturn()} className="cursor-pointer rounded-full bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60">
                 {actionBusy === returnBooking.id ? "Saving…" : "Confirm return"}
               </button>
             </div>
@@ -1258,6 +1308,7 @@ function OwnerBookingCard({
   const title = displayText(booking.equipmentTitle, "Equipment rental");
   const renter = displayText(booking.renterName, "Paddlme renter");
   const image = displayText(booking.equipmentImageUrl, "/kayaking.webp");
+  const securityDeposit = Number(booking.securityDeposit);
   return (
     <article className="overflow-hidden rounded-2xl border border-line bg-white">
       <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center">
@@ -1274,32 +1325,37 @@ function OwnerBookingCard({
           </div>
           <BookingDates booking={booking} />
           <p className="mt-2 text-xs font-semibold text-muted">Total · {formatPrice(booking.totalPrice)}</p>
+          {Number.isSafeInteger(securityDeposit) && securityDeposit > 0 && (
+            <p className="mt-1 text-xs font-semibold text-emerald-700">
+              Includes refundable deposit · {formatPrice(securityDeposit)}
+            </p>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap gap-2 border-t border-line bg-[#fbfcfc] px-4 py-3">
         {status === "pending" && (
           <>
-            <button type="button" disabled={busy} onClick={onAccept} className="rounded-full bg-ocean-950 px-4 py-2 text-xs font-bold text-white hover:bg-ocean-800 disabled:opacity-60">
+            <button type="button" disabled={busy} onClick={onAccept} className="cursor-pointer rounded-full bg-ocean-950 px-4 py-2 text-xs font-bold text-white hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-60">
               {busy ? "Working…" : "Accept request"}
             </button>
-            <button type="button" disabled={busy} onClick={onDecline} className="rounded-full border border-red-200 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-60">Decline</button>
-            <button type="button" disabled={busy} onClick={onMessage} className="rounded-full border border-line bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-[#f6f8f9] disabled:opacity-60">Message renter</button>
+            <button type="button" disabled={busy} onClick={onDecline} className="cursor-pointer rounded-full border border-red-200 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60">Decline</button>
+            <button type="button" disabled={busy} onClick={onMessage} className="cursor-pointer rounded-full border border-line bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-60">Message renter</button>
           </>
         )}
         {status === "confirmed" && (
           <>
-            <button type="button" onClick={onHandover} className="rounded-full bg-ocean-700 px-4 py-2 text-xs font-bold text-white hover:bg-ocean-800">Start safety handover</button>
-            <button type="button" disabled={busy} onClick={onMessage} className="rounded-full border border-line bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-[#f6f8f9] disabled:opacity-60">Message renter</button>
+            <button type="button" onClick={onHandover} className="cursor-pointer rounded-full bg-ocean-700 px-4 py-2 text-xs font-bold text-white hover:bg-ocean-800">Start safety handover</button>
+            <button type="button" disabled={busy} onClick={onMessage} className="cursor-pointer rounded-full border border-line bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-60">Message renter</button>
           </>
         )}
         {status === "active" && (
           <>
-            <button type="button" onClick={onReturn} className="rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800">Mark as returned</button>
-            <button type="button" disabled={busy} onClick={onMessage} className="rounded-full border border-line bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-[#f6f8f9] disabled:opacity-60">Message renter</button>
+            <button type="button" onClick={onReturn} className="cursor-pointer rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800">Mark as returned</button>
+            <button type="button" disabled={busy} onClick={onMessage} className="cursor-pointer rounded-full border border-line bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-60">Message renter</button>
           </>
         )}
         {status === "completed" && booking.ownerReviewed !== true && (
-          <button type="button" onClick={onReview} className="rounded-full bg-ocean-950 px-4 py-2 text-xs font-bold text-white hover:bg-ocean-800">
+          <button type="button" onClick={onReview} className="cursor-pointer rounded-full bg-ocean-950 px-4 py-2 text-xs font-bold text-white hover:bg-ocean-800">
             Review renter
           </button>
         )}
@@ -1357,6 +1413,7 @@ function ReviewDialog({
         reviewerId: user.uid,
         reviewerName:
           user.displayName || user.email?.split("@")[0] || "Paddlme member",
+        reviewerImageUrl: user.photoURL || null,
         reviewedId: displayText(booking.renterId),
         reviewerType: "owner",
         rating,
@@ -1396,18 +1453,18 @@ function ReviewDialog({
             <legend className="text-sm font-bold text-ink">How was your experience?</legend>
             <div className="mt-2 flex gap-1" role="radiogroup" aria-label="Rating">
               {[1, 2, 3, 4, 5].map((value) => (
-                <button key={value} type="button" role="radio" aria-checked={rating === value} aria-label={`${value} star${value === 1 ? "" : "s"}`} onClick={() => setRating(value)} className={`rounded-lg px-1 text-3xl transition-transform hover:scale-110 ${value <= rating ? "text-accent" : "text-gray-300"}`}>
+                <button key={value} type="button" role="radio" aria-checked={rating === value} aria-label={`${value} star${value === 1 ? "" : "s"}`} onClick={() => setRating(value)} className={`cursor-pointer rounded-lg px-1 text-3xl transition-transform hover:scale-110 ${value <= rating ? "text-accent" : "text-gray-300"}`}>
                   ★
                 </button>
               ))}
             </div>
           </fieldset>
-          <label htmlFor="renter-review-comment" className="mt-5 block text-sm font-bold text-ink">Write a review</label>
+          <label htmlFor="renter-review-comment" className="mt-5 block cursor-pointer text-sm font-bold text-ink">Write a review</label>
           <textarea id="renter-review-comment" value={comment} onChange={(event) => setComment(event.target.value)} required maxLength={1000} rows={4} placeholder="Share how the rental went…" className="auth-input mt-2 resize-y" />
           {error && <p className="mt-3 text-sm font-semibold text-red-700" role="alert">{error}</p>}
           <div className="mt-5 flex justify-end gap-2">
-            <button type="button" disabled={busy} onClick={onClose} className="rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9] disabled:opacity-50">Cancel</button>
-            <button type="submit" disabled={busy} className="rounded-full bg-ocean-950 px-5 py-2.5 text-sm font-bold text-white hover:bg-ocean-800 disabled:opacity-60">{busy ? "Posting…" : "Post review"}</button>
+            <button type="button" disabled={busy} onClick={onClose} className="cursor-pointer rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
+            <button type="submit" disabled={busy} className="cursor-pointer rounded-full bg-ocean-950 px-5 py-2.5 text-sm font-bold text-white hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-60">{busy ? "Posting…" : "Post review"}</button>
           </div>
         </form>
       </section>
@@ -1418,6 +1475,7 @@ function ReviewDialog({
 function RenterBookingCard({ booking }: { booking: RecordWithId }) {
   const status = String(booking.status || "pending");
   const title = displayText(booking.equipmentTitle, "Equipment rental");
+  const securityDeposit = Number(booking.securityDeposit);
   return (
     <article className="flex flex-col gap-4 rounded-2xl border border-line bg-white p-4 sm:flex-row sm:items-center">
       <img src={displayText(booking.equipmentImageUrl, "/kayaking.webp")} alt="" loading="lazy" className="h-24 w-full rounded-xl bg-ocean-50 object-cover sm:w-32" />
@@ -1430,6 +1488,11 @@ function RenterBookingCard({ booking }: { booking: RecordWithId }) {
         </div>
         <BookingDates booking={booking} />
         <p className="mt-2 text-xs font-semibold text-muted">Host: {displayText(booking.ownerName, "Paddlme host")}</p>
+        {Number.isSafeInteger(securityDeposit) && securityDeposit > 0 && (
+          <p className="mt-1 text-xs font-semibold text-emerald-700">
+            Includes refundable deposit · {formatPrice(securityDeposit)}
+          </p>
+        )}
       </div>
       <p className="shrink-0 text-sm font-extrabold text-ocean-950">{formatPrice(booking.totalPrice)}</p>
     </article>
@@ -1715,7 +1778,7 @@ function SafetyHandoverDialog({
               <h2 id="handover-title" className="mt-1 text-xl font-extrabold text-ocean-950">Safety handover</h2>
               <p className="mt-1 text-sm text-muted">{displayText(booking.equipmentTitle, "Equipment")} · {displayText(booking.renterName, "Renter")}</p>
             </div>
-            <button type="button" disabled={saving} onClick={onClose} className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-xl text-muted hover:bg-[#f6f8f9] disabled:opacity-50" aria-label="Close safety handover">×</button>
+            <button type="button" disabled={saving} onClick={onClose} className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full text-xl text-muted hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-50" aria-label="Close safety handover">×</button>
           </header>
 
           <div className="px-5 pt-5 sm:px-7">
@@ -1744,13 +1807,13 @@ function SafetyHandoverDialog({
                       <legend className="mb-2 text-sm font-bold text-ink">Current condition</legend>
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                         {(["excellent", "good", "fair", "poor"] as const).map((condition) => (
-                          <button key={condition} type="button" aria-pressed={checklist.condition === condition} onClick={() => updateChecklist("condition", condition)} className={`rounded-xl border px-3 py-3 text-sm font-bold capitalize transition-colors ${checklist.condition === condition ? "border-ocean-700 bg-ocean-50 text-ocean-950" : "border-line text-ink hover:bg-[#f6f8f9]"}`}>
+                          <button key={condition} type="button" aria-pressed={checklist.condition === condition} onClick={() => updateChecklist("condition", condition)} className={`cursor-pointer rounded-xl border px-3 py-3 text-sm font-bold capitalize transition-colors ${checklist.condition === condition ? "border-ocean-700 bg-ocean-50 text-ocean-950" : "border-line text-ink hover:bg-[#f6f8f9]"}`}>
                             {condition}
                           </button>
                         ))}
                       </div>
                     </fieldset>
-                    <label htmlFor="handover-damage" className="mt-5 block text-sm font-bold text-ink">Damage notes <span className="font-medium text-muted">(optional)</span></label>
+                    <label htmlFor="handover-damage" className="mt-5 block cursor-pointer text-sm font-bold text-ink">Damage notes <span className="font-medium text-muted">(optional)</span></label>
                     <textarea id="handover-damage" value={checklist.damageNotes} onChange={(event) => updateChecklist("damageNotes", event.target.value)} rows={4} maxLength={1000} placeholder="Note any damage, scratches or issues…" className="auth-input mt-2 resize-y" />
                   </div>
                 )}
@@ -1790,12 +1853,12 @@ function SafetyHandoverDialog({
                         <>
                           <div className="mt-4 flex flex-col gap-2 sm:flex-row">
                             <input value={handshakeCode} onChange={(event) => setHandshakeCode(event.target.value.slice(0, 6).toUpperCase())} maxLength={6} autoComplete="off" aria-label="Renter’s six-character handover code" placeholder="6-character code" className="auth-input min-w-0 flex-1 font-bold tracking-[0.2em] uppercase" />
-                            <button type="button" disabled={verifying} onClick={() => void verifyCode()} className="rounded-xl bg-ocean-950 px-5 py-3 text-sm font-bold text-white hover:bg-ocean-800 disabled:opacity-60">
+                            <button type="button" disabled={verifying} onClick={() => void verifyCode()} className="cursor-pointer rounded-xl bg-ocean-950 px-5 py-3 text-sm font-bold text-white hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-60">
                               {verifying ? "Verifying…" : "Verify code"}
                             </button>
                           </div>
                           {codeMessage && <p className="mt-2 text-sm font-semibold text-red-700" role="alert">{codeMessage}</p>}
-                          <button type="button" disabled={verifying} onClick={() => void reissueCode()} className="mt-2 text-xs font-bold text-ocean-700 underline decoration-ocean-300 underline-offset-2 hover:text-ocean-950 disabled:opacity-60">
+                          <button type="button" disabled={verifying} onClick={() => void reissueCode()} className="cursor-pointer mt-2 text-xs font-bold text-ocean-700 underline decoration-ocean-300 underline-offset-2 hover:text-ocean-950 disabled:cursor-not-allowed disabled:opacity-60">
                             Renter can’t show their code
                           </button>
                         </>
@@ -1830,15 +1893,15 @@ function SafetyHandoverDialog({
           </div>
 
           <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4 sm:px-7">
-            <button type="button" disabled={loading || saving || step === 0} onClick={() => setStep((current) => Math.max(0, current - 1))} className="rounded-full border border-line px-5 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-40">
+            <button type="button" disabled={loading || saving || step === 0} onClick={() => setStep((current) => Math.max(0, current - 1))} className="cursor-pointer rounded-full border border-line px-5 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-40">
               Back
             </button>
             {step < 3 ? (
-              <button type="button" disabled={loading || !checklist} onClick={() => setStep((current) => Math.min(3, current + 1))} className="rounded-full bg-ocean-950 px-5 py-2.5 text-sm font-bold text-white hover:bg-ocean-800 disabled:opacity-50">
+              <button type="button" disabled={loading || !checklist} onClick={() => setStep((current) => Math.min(3, current + 1))} className="cursor-pointer rounded-full bg-ocean-950 px-5 py-2.5 text-sm font-bold text-white hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-50">
                 Continue
               </button>
             ) : (
-              <button type="button" disabled={!canSubmit || saving} onClick={() => void submitChecklist()} className="rounded-full bg-ocean-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-50">
+              <button type="button" disabled={!canSubmit || saving} onClick={() => void submitChecklist()} className="cursor-pointer rounded-full bg-ocean-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-50">
                 {saving ? "Submitting…" : "Submit safety handover"}
               </button>
             )}
