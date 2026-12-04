@@ -26,3 +26,6 @@ pnpm-debug.log*
 .commandcode
 --full-page
 mcp_config.json
+
+.firebase
+.agents
