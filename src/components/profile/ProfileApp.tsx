@@ -185,6 +185,10 @@ export default function ProfileApp() {
   const [reviewBooking, setReviewBooking] = useState<RecordWithId | null>(null);
   const [reviewNotice, setReviewNotice] = useState("");
   const [handoverBooking, setHandoverBooking] = useState<RecordWithId | null>(null);
+  const [editListing, setEditListing] = useState<RecordWithId | null>(null);
+  const [depositBooking, setDepositBooking] = useState<RecordWithId | null>(null);
+  const [depositReason, setDepositReason] = useState("");
+  const [payoutsBusy, setPayoutsBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState("");
   const [actionError, setActionError] = useState("");
 
@@ -347,9 +351,9 @@ export default function ProfileApp() {
                   ...new Set(
                     reviewRecords.flatMap((review) =>
                       typeof review.reviewerId === "string" &&
-                      (!displayText(review.reviewerImageUrl) ||
-                        !displayText(review.reviewerName) ||
-                        displayText(review.reviewerName) === "Paddlme member")
+                        (!displayText(review.reviewerImageUrl) ||
+                          !displayText(review.reviewerName) ||
+                          displayText(review.reviewerName) === "Paddlme member")
                         ? [review.reviewerId]
                         : [],
                     ),
@@ -391,11 +395,11 @@ export default function ProfileApp() {
                         ...review,
                         reviewerName:
                           !savedReviewerName ||
-                          savedReviewerName === "Paddlme member"
+                            savedReviewerName === "Paddlme member"
                             ? displayText(
-                                reviewerProfile?.name,
-                                savedReviewerName || "Paddlme member",
-                              )
+                              reviewerProfile?.name,
+                              savedReviewerName || "Paddlme member",
+                            )
                             : savedReviewerName,
                         reviewerImageUrl: displayText(
                           review.reviewerImageUrl,
@@ -661,6 +665,76 @@ export default function ProfileApp() {
     }
   }
 
+  // Release or claim a security deposit hold once the rental is completed.
+  // Release cancels the Stripe authorization; capture takes it with a reason.
+  async function settleDeposit(
+    booking: RecordWithId,
+    action: "release" | "capture",
+    reason = "",
+  ) {
+    setActionBusy(booking.id);
+    setActionError("");
+    try {
+      const [{ httpsCallable, getFunctions }] = await Promise.all([
+        import("firebase/functions"),
+      ]);
+      const settle = httpsCallable<
+        { bookingId: string; action: string; reason?: string },
+        { status: string }
+      >(getFunctions(), "releaseOrCaptureDeposit");
+      await settle({
+        bookingId: booking.id,
+        action,
+        reason: reason || undefined,
+      });
+      setDepositBooking(null);
+      setDepositReason("");
+      setReviewNotice(
+        action === "release"
+          ? "Deposit hold released — the authorization on the renter's card has been removed."
+          : "Deposit captured. It will be included in your next Stripe payout.",
+      );
+    } catch (error) {
+      console.error("Failed to settle deposit:", error);
+      const message =
+        typeof error === "object" && error && "message" in error
+          ? String((error as { message: unknown }).message)
+          : "";
+      setActionError(
+        message || "We couldn't settle the deposit. Please try again.",
+      );
+    } finally {
+      setActionBusy("");
+    }
+  }
+
+  async function startConnectOnboarding() {
+    setPayoutsBusy(true);
+    setActionError("");
+    try {
+      const [{ httpsCallable, getFunctions }] = await Promise.all([
+        import("firebase/functions"),
+      ]);
+      const onboarding = httpsCallable<
+        Record<string, never>,
+        { url: string }
+      >(getFunctions(), "createStripeConnectOnboarding");
+      const result = await onboarding({});
+      window.location.href = result.data.url;
+    } catch (error) {
+      console.error("Failed to start Stripe onboarding:", error);
+      const message =
+        typeof error === "object" && error && "message" in error
+          ? String((error as { message: unknown }).message)
+          : "";
+      setActionError(
+        message || "We couldn't open Stripe onboarding. Please try again.",
+      );
+    } finally {
+      setPayoutsBusy(false);
+    }
+  }
+
   async function messageRenter(booking: RecordWithId) {
     if (!user) return;
     setActionBusy(booking.id);
@@ -873,9 +947,9 @@ export default function ProfileApp() {
   const averageReviewRating =
     reviews.length > 0
       ? reviews.reduce(
-          (sum, review) => sum + (Number(review.rating) || 0),
-          0,
-        ) / reviews.length
+        (sum, review) => sum + (Number(review.rating) || 0),
+        0,
+      ) / reviews.length
       : 0;
   const shownRating = rating || averageReviewRating;
 
@@ -951,6 +1025,34 @@ export default function ProfileApp() {
           </a>
         </section>*/}
 
+        <section id="payouts" className="scroll-mt-24 rounded-3xl border border-line bg-white p-5 shadow-sm sm:p-7">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-50 text-emerald-700" aria-hidden="true">$</span>
+              <div>
+                <h2 className="text-lg font-extrabold text-ocean-950">Payouts</h2>
+                <p className="mt-1 max-w-xl text-sm leading-6 text-muted">
+                  {displayText(profile.stripeAccountId)
+                    ? "Stripe is connected. Rental money reaches your Stripe account after each safety handover, minus the 10% platform fee."
+                    : "Connect Stripe to receive rental payments. Money only reaches you after the safety handover is completed."}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={payoutsBusy}
+              onClick={() => void startConnectOnboarding()}
+              className="cursor-pointer rounded-full bg-ocean-950 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {payoutsBusy
+                ? "Opening Stripe…"
+                : displayText(profile.stripeAccountId)
+                  ? "Manage payouts on Stripe"
+                  : "Set up payouts"}
+            </button>
+          </div>
+        </section>
+
         <section id="owner-bookings" className="scroll-mt-24 rounded-3xl border border-line bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5 sm:px-7 sm:pt-7">
             <div className="flex items-center gap-3">
@@ -974,11 +1076,10 @@ export default function ProfileApp() {
                 role="tab"
                 aria-selected={bookingTab === tab}
                 onClick={() => setBookingTab(tab)}
-                className={`cursor-pointer shrink-0 border-b-2 px-4 py-3 text-sm capitalize transition-colors sm:px-5 ${
-                  bookingTab === tab
+                className={`cursor-pointer shrink-0 border-b-2 px-4 py-3 text-sm capitalize transition-colors sm:px-5 ${bookingTab === tab
                     ? "border-ocean-700 font-bold text-ocean-950"
                     : "border-transparent font-semibold text-muted hover:text-ocean-950"
-                }`}
+                  }`}
               >
                 {tab === "all" ? "All" : tab}
                 {tab === "pending" && pendingCount > 0 ? ` (${pendingCount})` : ""}
@@ -1045,6 +1146,12 @@ export default function ProfileApp() {
                       setActionError("");
                       setReturnBooking(booking);
                     }}
+                    onReleaseDeposit={() => void settleDeposit(booking, "release")}
+                    onClaimDeposit={() => {
+                      setActionError("");
+                      setDepositReason("");
+                      setDepositBooking(booking);
+                    }}
                   />
                 ))}
               </div>
@@ -1068,11 +1175,10 @@ export default function ProfileApp() {
                 role="tab"
                 aria-selected={rentalTab === tab}
                 onClick={() => setRentalTab(tab)}
-                className={`cursor-pointer border-b-2 px-3 py-3 text-sm capitalize transition-colors sm:px-5 ${
-                  rentalTab === tab
+                className={`cursor-pointer border-b-2 px-3 py-3 text-sm capitalize transition-colors sm:px-5 ${rentalTab === tab
                     ? "border-ocean-700 font-bold text-ocean-950"
                     : "border-transparent font-semibold text-muted hover:text-ocean-950"
-                }`}
+                  }`}
               >
                 {tab}
               </button>
@@ -1138,27 +1244,38 @@ export default function ProfileApp() {
                 const image = displayText(images[0], "/kayaking.webp");
                 const available = item.isAvailable !== false;
                 return (
-                  <a key={item.id} href={`/listing/${encodeURIComponent(item.id)}`} className="group cursor-pointer overflow-hidden rounded-2xl border border-line bg-white text-left no-underline transition-all hover:-translate-y-0.5 hover:border-ocean-500 hover:shadow-[0_10px_24px_rgba(0,37,58,0.10)]">
-                    <div className="relative aspect-[16/10] overflow-hidden bg-ocean-50">
-                      <img src={image} alt={title} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-                      <span className="absolute left-2.5 top-2.5 rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-ocean-950 shadow-sm">
-                        {displayText(item.category, "Equipment")}
-                      </span>
-                    </div>
-                    <div className="p-4">
-                      <h3 className="truncate text-sm font-extrabold text-ocean-950">{title}</h3>
-                      <p className="mt-1 truncate text-xs text-muted">{displayText(item.location, "New Zealand")}</p>
-                      <div className="mt-3 flex items-center justify-between gap-2">
-                        <p className="text-sm font-extrabold text-ocean-950">
-                          {formatPrice(item.pricePerHour)}
-                          <span className="text-[13px] font-semibold text-muted"> /hour</span>
-                        </p>
-                        <span className={`text-[10px] font-bold ${available ? "text-emerald-700" : "text-muted"}`}>
-                          {available ? "Available" : "Unavailable"}
+                  <article key={item.id} className="group overflow-hidden rounded-2xl border border-line bg-white text-left transition-all hover:-translate-y-0.5 hover:border-ocean-500 hover:shadow-[0_10px_24px_rgba(0,37,58,0.10)]">
+                    <a href={`/listing/${encodeURIComponent(item.id)}`} className="block">
+                      <div className="relative aspect-[16/10] overflow-hidden bg-ocean-50">
+                        <img src={image} alt={title} loading="lazy" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
+                        <span className="absolute left-2.5 top-2.5 rounded-full bg-white/95 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-ocean-950 shadow-sm">
+                          {displayText(item.category, "Equipment")}
                         </span>
                       </div>
+                      <div className="p-4">
+                        <h3 className="truncate text-sm font-extrabold text-ocean-950">{title}</h3>
+                        <p className="mt-1 truncate text-xs text-muted">{displayText(item.location, "New Zealand")}</p>
+                        <div className="mt-3 flex items-center justify-between gap-2">
+                          <p className="text-sm font-extrabold text-ocean-950">
+                            {formatPrice(item.pricePerHour)}
+                            <span className="text-[13px] font-semibold text-muted"> /hour</span>
+                          </p>
+                          <span className={`text-[10px] font-bold ${available ? "text-emerald-700" : "text-muted"}`}>
+                            {available ? "Available" : "Unavailable"}
+                          </span>
+                        </div>
+                      </div>
+                    </a>
+                    <div className="flex justify-end border-t border-line px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditListing(item)}
+                        className="cursor-pointer rounded-full px-3 py-1.5 text-xs font-bold text-ocean-700 transition-colors hover:bg-[#f6f8f9] hover:text-ocean-950"
+                      >
+                        Edit listing
+                      </button>
                     </div>
-                  </a>
+                  </article>
                 );
               })}
             </div>
@@ -1216,10 +1333,27 @@ export default function ProfileApp() {
           </div>
         </section>
 
-        
+
       </div>
 
       {editModal}
+
+      {editListing && (
+        <EditListingDialog
+          listing={editListing}
+          onClose={() => setEditListing(null)}
+          onSaved={(updated) => {
+            setListings((prev) =>
+              prev.map((item) => (item.id === updated.id ? updated : item)),
+            );
+            setEditListing(null);
+          }}
+          onDeleted={(id) => {
+            setListings((prev) => prev.filter((item) => item.id !== id));
+            setEditListing(null);
+          }}
+        />
+      )}
 
       {declineBooking && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-ocean-950/60 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-labelledby="decline-title" onMouseDown={(event) => {
@@ -1236,6 +1370,31 @@ export default function ProfileApp() {
               <button type="button" onClick={() => setDeclineBooking(null)} className="cursor-pointer rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9]">Keep request</button>
               <button type="button" disabled={actionBusy === declineBooking.id} onClick={() => void confirmDecline()} className="cursor-pointer rounded-full bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60">
                 {actionBusy === declineBooking.id ? "Declining…" : "Decline request"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {depositBooking && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ocean-950/60 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-labelledby="deposit-title" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setDepositBooking(null);
+        }}>
+          <section className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+            <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-muted">Security deposit</p>
+            <h2 id="deposit-title" className="mt-1 text-xl font-extrabold text-ocean-950">Claim this deposit?</h2>
+            <p className="mt-2 text-sm leading-6 text-muted">
+              Keep the hold of {formatPrice(depositBooking.securityDeposit)} only if the
+              gear came back damaged or incomplete. Otherwise release it — the
+              authorization on the renter's card simply disappears.
+            </p>
+            <label htmlFor="deposit-reason" className="mt-5 block cursor-pointer text-sm font-bold text-ink">Why are you keeping it?</label>
+            <textarea id="deposit-reason" value={depositReason} onChange={(event) => setDepositReason(event.target.value)} maxLength={500} rows={3} placeholder="e.g. Crack in the hull — photos sent in chat" className="auth-input mt-2 resize-y" required />
+            {actionError && <p className="mt-3 text-sm font-semibold text-red-700" role="alert">{actionError}</p>}
+            <div className="mt-5 flex justify-end gap-2">
+              <button type="button" disabled={actionBusy === depositBooking.id} onClick={() => void settleDeposit(depositBooking, "release")} className="cursor-pointer rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-50">Release it instead</button>
+              <button type="button" disabled={actionBusy === depositBooking.id || depositReason.trim().length < 3} onClick={() => void settleDeposit(depositBooking, "capture", depositReason.trim())} className="cursor-pointer rounded-full bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60">
+                {actionBusy === depositBooking.id ? "Saving…" : "Claim deposit"}
               </button>
             </div>
           </section>
@@ -1294,6 +1453,8 @@ function OwnerBookingCard({
   onHandover,
   onReview,
   onReturn,
+  onReleaseDeposit,
+  onClaimDeposit,
 }: {
   booking: RecordWithId;
   busy: boolean;
@@ -1303,12 +1464,30 @@ function OwnerBookingCard({
   onHandover: () => void;
   onReview: () => void;
   onReturn: () => void;
+  onReleaseDeposit: () => void;
+  onClaimDeposit: () => void;
 }) {
   const status = String(booking.status || "pending");
   const title = displayText(booking.equipmentTitle, "Equipment rental");
   const renter = displayText(booking.renterName, "Paddlme renter");
   const image = displayText(booking.equipmentImageUrl, "/kayaking.webp");
   const securityDeposit = Number(booking.securityDeposit);
+  const paymentStatus = displayText(booking.paymentStatus);
+  const depositStatus = displayText(booking.depositStatus);
+  const depositHeld =
+    Number.isSafeInteger(securityDeposit) &&
+    securityDeposit > 0 &&
+    depositStatus === "held";
+  const paymentLabel =
+    paymentStatus === "authorized"
+      ? "Payment authorized — charged after the safety handover"
+      : paymentStatus === "captured"
+        ? "Payment received"
+        : paymentStatus === "released"
+          ? "Payment hold released"
+          : paymentStatus === "failed"
+            ? "Payment failed"
+            : "";
   return (
     <article className="overflow-hidden rounded-2xl border border-line bg-white">
       <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center">
@@ -1325,9 +1504,18 @@ function OwnerBookingCard({
           </div>
           <BookingDates booking={booking} />
           <p className="mt-2 text-xs font-semibold text-muted">Total · {formatPrice(booking.totalPrice)}</p>
+          {paymentLabel && (
+            <p className={`mt-1 text-xs font-semibold ${paymentStatus === "captured" ? "text-emerald-700" : "text-ocean-700"}`}>
+              {paymentLabel}
+            </p>
+          )}
           {Number.isSafeInteger(securityDeposit) && securityDeposit > 0 && (
             <p className="mt-1 text-xs font-semibold text-emerald-700">
-              Includes refundable deposit · {formatPrice(securityDeposit)}
+              {depositStatus === "released"
+                ? "Deposit released · no charge made"
+                : depositStatus === "captured"
+                  ? `Deposit claimed · ${displayText(booking.depositClaimReason, "damage claimed")}`
+                  : `Refundable deposit · ${formatPrice(securityDeposit)} held on the renter's card`}
             </p>
           )}
         </div>
@@ -1352,6 +1540,16 @@ function OwnerBookingCard({
           <>
             <button type="button" onClick={onReturn} className="cursor-pointer rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800">Mark as returned</button>
             <button type="button" disabled={busy} onClick={onMessage} className="cursor-pointer rounded-full border border-line bg-white px-4 py-2 text-xs font-bold text-ink hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-60">Message renter</button>
+          </>
+        )}
+        {status === "completed" && depositHeld && (
+          <>
+            <button type="button" disabled={busy} onClick={onReleaseDeposit} className="cursor-pointer rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60">
+              {busy ? "Working…" : "Release deposit"}
+            </button>
+            <button type="button" disabled={busy} onClick={onClaimDeposit} className="cursor-pointer rounded-full border border-red-200 bg-white px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60">
+              Claim deposit
+            </button>
           </>
         )}
         {status === "completed" && booking.ownerReviewed !== true && (
@@ -1465,6 +1663,318 @@ function ReviewDialog({
           <div className="mt-5 flex justify-end gap-2">
             <button type="button" disabled={busy} onClick={onClose} className="cursor-pointer rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
             <button type="submit" disabled={busy} className="cursor-pointer rounded-full bg-ocean-950 px-5 py-2.5 text-sm font-bold text-white hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-60">{busy ? "Posting…" : "Post review"}</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function EditListingDialog({
+  listing,
+  onClose,
+  onSaved,
+  onDeleted,
+}: {
+  listing: RecordWithId;
+  onClose: () => void;
+  onSaved: (updated: RecordWithId) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const [title, setTitle] = useState(displayText(listing.title));
+  const [description, setDescription] = useState(displayText(listing.description));
+  const [pricePerHour, setPricePerHour] = useState(
+    Number.isFinite(Number(listing.pricePerHour)) && Number(listing.pricePerHour) > 0
+      ? String(listing.pricePerHour)
+      : "",
+  );
+  const [securityDeposit, setSecurityDeposit] = useState(
+    Number(listing.securityDeposit) > 0 ? String(listing.securityDeposit) : "",
+  );
+  const [location, setLocation] = useState(displayText(listing.location));
+  const [features, setFeatures] = useState<string[]>(
+    Array.isArray(listing.features) ? listing.features.map(String) : [],
+  );
+  const [newFeature, setNewFeature] = useState("");
+  const [isAvailable, setIsAvailable] = useState(listing.isAvailable !== false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  function addFeature() {
+    const value = newFeature.trim();
+    if (!value || features.includes(value)) return;
+    setFeatures([...features, value]);
+    setNewFeature("");
+  }
+
+  async function save(event: SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    const price = Number(pricePerHour);
+    const deposit = securityDeposit.trim() === "" ? 0 : Number(securityDeposit);
+    if (!title.trim() || !Number.isFinite(price) || price <= 0) {
+      setError("Add a title and an hourly price above zero.");
+      return;
+    }
+    if (!Number.isSafeInteger(deposit) || deposit < 0) {
+      setError("The security deposit must be zero or a whole dollar amount.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const [{ db }, firestore] = await Promise.all([
+        import("../../lib/firebase"),
+        import("firebase/firestore"),
+      ]);
+      await firestore.updateDoc(firestore.doc(db, "equipment", listing.id), {
+        title: title.trim(),
+        description: description.trim(),
+        pricePerHour: price,
+        securityDeposit: deposit,
+        location: location.trim(),
+        features,
+        isAvailable,
+        updatedAt: firestore.serverTimestamp(),
+      });
+      onSaved({
+        ...listing,
+        title: title.trim(),
+        description: description.trim(),
+        pricePerHour: price,
+        securityDeposit: deposit,
+        location: location.trim(),
+        features,
+        isAvailable,
+      });
+    } catch (saveError) {
+      console.error("Failed to update listing:", saveError);
+      setError("We couldn't save your changes. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeListing() {
+    setSaving(true);
+    setError("");
+    try {
+      const [{ db }, firestore, storage] = await Promise.all([
+        import("../../lib/firebase"),
+        import("firebase/firestore"),
+        import("firebase/storage"),
+      ]);
+      await firestore.deleteDoc(firestore.doc(db, "equipment", listing.id));
+      // Best-effort Storage cleanup — a hiccup here shouldn't make the delete
+      // look like it failed when the listing is already gone.
+      const imageUrls = Array.isArray(listing.imageUrls) ? listing.imageUrls : [];
+      const storageRefs = imageUrls
+        .filter((url): url is string => typeof url === "string" && url.startsWith("http"))
+        .map((url) => storage.ref(storage.getStorage(), url));
+      await Promise.allSettled(
+        storageRefs.map((imageRef) => storage.deleteObject(imageRef)),
+      );
+      onDeleted(listing.id);
+    } catch (deleteError) {
+      console.error("Failed to delete listing:", deleteError);
+      setError("We couldn't delete this listing. Please try again.");
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-ocean-950/60 p-4 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-listing-title"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose();
+      }}
+    >
+      <section className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
+        <p className="text-[11px] font-bold uppercase tracking-[0.15em] text-ocean-500">
+          Your listing
+        </p>
+        <h2 id="edit-listing-title" className="mt-1 text-xl font-extrabold text-ocean-950">
+          Edit listing
+        </h2>
+        <form onSubmit={save}>
+          <label htmlFor="edit-listing-title-input" className="mt-5 block cursor-pointer text-sm font-bold text-ink">
+            Title
+          </label>
+          <input
+            id="edit-listing-title-input"
+            type="text"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            required
+            maxLength={80}
+            className="auth-input mt-2"
+          />
+          <label htmlFor="edit-listing-description" className="mt-4 block cursor-pointer text-sm font-bold text-ink">
+            Description
+          </label>
+          <textarea
+            id="edit-listing-description"
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            required
+            maxLength={1000}
+            rows={3}
+            className="auth-input mt-2 resize-y"
+          />
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <label htmlFor="edit-listing-price" className="block cursor-pointer text-sm font-bold text-ink">
+              Price per hour (NZD)
+              <input
+                id="edit-listing-price"
+                type="number"
+                min="1"
+                step="1"
+                value={pricePerHour}
+                onChange={(event) => setPricePerHour(event.target.value)}
+                required
+                className="auth-input mt-2"
+              />
+            </label>
+            <label htmlFor="edit-listing-deposit" className="block cursor-pointer text-sm font-bold text-ink">
+              Security deposit (NZD)
+              <input
+                id="edit-listing-deposit"
+                type="number"
+                min="0"
+                step="1"
+                value={securityDeposit}
+                onChange={(event) => setSecurityDeposit(event.target.value)}
+                placeholder="0 — no deposit"
+                className="auth-input mt-2"
+              />
+              <span className="mt-1 block text-xs font-medium leading-5 text-muted">
+                Held on the renter's card at booking, released after return.
+              </span>
+            </label>
+          </div>
+          <label htmlFor="edit-listing-location" className="mt-4 block cursor-pointer text-sm font-bold text-ink">
+            Location
+          </label>
+          <input
+            id="edit-listing-location"
+            type="text"
+            value={location}
+            onChange={(event) => setLocation(event.target.value)}
+            maxLength={120}
+            placeholder="Beach, suburb or town"
+            className="auth-input mt-2"
+          />
+          <label htmlFor="edit-listing-new-feature" className="mt-4 block cursor-pointer text-sm font-bold text-ink">
+            What's included
+          </label>
+          {features.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {features.map((feature) => (
+                <span key={feature} className="flex items-center gap-1.5 rounded-full bg-ocean-50 px-3 py-1 text-xs font-bold text-ocean-700">
+                  {feature}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${feature}`}
+                    onClick={() => setFeatures(features.filter((item) => item !== feature))}
+                    className="cursor-pointer text-ocean-500 hover:text-ocean-950"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="mt-2 flex gap-2">
+            <input
+              id="edit-listing-new-feature"
+              type="text"
+              value={newFeature}
+              onChange={(event) => setNewFeature(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  addFeature();
+                }
+              }}
+              maxLength={60}
+              placeholder="e.g. Paddle and leash included"
+              className="auth-input flex-1"
+            />
+            <button
+              type="button"
+              onClick={addFeature}
+              className="cursor-pointer rounded-xl border border-line px-4 text-sm font-bold text-ink transition-colors hover:bg-[#f6f8f9]"
+            >
+              Add
+            </button>
+          </div>
+          <label className="mt-5 flex cursor-pointer items-center gap-3 text-sm font-semibold text-ink">
+            <input
+              type="checkbox"
+              checked={isAvailable}
+              onChange={(event) => setIsAvailable(event.target.checked)}
+              className="h-4 w-4 accent-[#f26b21]"
+            />
+            Available for rent
+          </label>
+          {error && (
+            <p className="mt-4 text-sm font-semibold text-red-700" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+            {confirmDelete ? (
+              <>
+                <span className="mr-auto text-xs font-semibold text-red-700">
+                  Delete this listing permanently?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={saving}
+                  className="cursor-pointer rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink transition-colors hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Keep it
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void removeListing()}
+                  className="cursor-pointer rounded-full bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {saving ? "Deleting…" : "Yes, delete"}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  disabled={saving}
+                  className="mr-auto cursor-pointer rounded-full px-4 py-2.5 text-sm font-bold text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Delete listing
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={saving}
+                  className="cursor-pointer rounded-full border border-line px-4 py-2.5 text-sm font-bold text-ink transition-colors hover:bg-[#f6f8f9] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="cursor-pointer rounded-full bg-ocean-950 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-ocean-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {saving ? "Saving…" : "Save changes"}
+                </button>
+              </>
+            )}
           </div>
         </form>
       </section>
@@ -1602,8 +2112,8 @@ function SafetyHandoverDialog({
             renterId: displayText(data.renterId, displayText(booking.renterId)),
             condition:
               data.condition === "excellent" ||
-              data.condition === "fair" ||
-              data.condition === "poor"
+                data.condition === "fair" ||
+                data.condition === "poor"
                 ? data.condition
                 : "good",
             damageNotes: displayText(data.damageNotes),

@@ -74,6 +74,17 @@ const isSolid = variant === 'solid';
         </div>
       </details>
       <a
+        href="/about"
+        class:list={[
+          'text-sm font-semibold transition-colors',
+          isSolid
+            ? 'text-ink/70 hover:text-ink'
+            : 'text-white/80 hover:text-white',
+        ]}
+      >
+        About 
+      </a>
+      <a
         href="/#faqs"
         class:list={[
           'text-sm font-semibold transition-colors',
