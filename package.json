@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@astrojs/react": "^7.1.9",
+    "@stripe/react-stripe-js": "^7.1.0",
+    "@stripe/stripe-js": "^10.5.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "astro": "^7.4.12",
