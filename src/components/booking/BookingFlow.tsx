@@ -1,4 +1,14 @@
-import { useEffect, useMemo, useState, type SyntheticEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import {
+  loadStripe,
+  type Stripe,
+  type StripeElements,
+} from "@stripe/stripe-js";
+import {
+  Elements,
+  PaymentElement,
+  useElements,
+} from "@stripe/react-stripe-js";
 import type { User } from "firebase/auth";
 import type { DocumentData, Unsubscribe } from "firebase/firestore";
 
@@ -17,9 +27,77 @@ type BookingConfirmation = {
   deliveryAddress: string;
   paymentMethod: string;
 };
+type CreateIntentResult = {
+  rentalClientSecret: string;
+  rentalIntentId: string;
+  depositClientSecret: string | null;
+  depositIntentId: string | null;
+  hostStripeAccountId: string;
+  breakdown: {
+    rental: number;
+    deliveryFee: number;
+    securityDeposit: number;
+    total: number;
+  };
+};
+type PaymentIntentState = {
+  rentalClientSecret: string;
+  rentalIntentId: string;
+  depositClientSecret: string | null;
+  depositIntentId: string | null;
+  attemptNonce: string;
+};
 
 const serviceFeeRate = 0.1;
-const demoCardNumber = "4242424242424242";
+
+// The publishable key is the only Stripe credential in the browser; the
+// secret key lives in the createPaymentIntent Cloud Function.
+let stripePromise: Promise<Stripe | null> | null = null;
+
+function getStripePromise(): Promise<Stripe | null> | null {
+  const publishableKey = import.meta.env
+    .PUBLIC_STRIPE_PUBLISHABLE_KEY as string | undefined;
+  if (!publishableKey) return null;
+  if (!stripePromise) {
+    stripePromise = loadStripe(publishableKey);
+  }
+  return stripePromise;
+}
+
+const stripeAppearance = {
+  theme: "flat" as const,
+  variables: {
+    colorPrimary: "#1d5974",
+    colorText: "#0e2a38",
+    colorDanger: "#b91c1c",
+    fontFamily: "Manrope, system-ui, sans-serif",
+    borderRadius: "12px",
+    spacingUnit: "4px",
+  },
+};
+
+// The rental and the deposit are separate PaymentIntents, so they run as two
+// sibling Elements instances. This placeholder reports its Elements instance
+// up to the booking form, which drives both confirmations from one submit.
+function PaymentElementCapture({
+  label,
+  onReady,
+}: {
+  label: string;
+  onReady: (elements: StripeElements | null) => void;
+}) {
+  const elements = useElements();
+
+  useEffect(() => {
+    onReady(elements);
+  }, [elements, onReady]);
+
+  return (
+    <div aria-label={label}>
+      <PaymentElement />
+    </div>
+  );
+}
 
 function localDateValue(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -79,16 +157,6 @@ function displayText(value: unknown, fallback: string): string {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
 }
 
-function validDemoExpiry(value: string): boolean {
-  const match = /^(0[1-9]|1[0-2])\/(\d{2})$/.exec(value);
-  if (!match) return false;
-  const month = Number(match[1]);
-  const year = 2000 + Number(match[2]);
-  const now = new Date();
-  return year > now.getFullYear() ||
-    (year === now.getFullYear() && month >= now.getMonth() + 1);
-}
-
 function isUnavailable(listing: Listing, date: string): boolean {
   return (
     listing.availableAllDays === false &&
@@ -116,13 +184,12 @@ export default function BookingFlow() {
     "pickup",
   );
   const [deliveryAddress, setDeliveryAddress] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<
-    "demo-visa" | "demo-mastercard" | "test-card"
-  >("demo-visa");
-  const [cardNumber, setCardNumber] = useState("");
-  const [cardholderName, setCardholderName] = useState("");
-  const [expiryDate, setExpiryDate] = useState("");
-  const [securityCode, setSecurityCode] = useState("");
+  const [paymentPhase, setPaymentPhase] = useState<"details" | "authorizing">(
+    "details",
+  );
+  const [intent, setIntent] = useState<PaymentIntentState | null>(null);
+  const rentalElementsRef = useRef<StripeElements | null>(null);
+  const depositElementsRef = useRef<StripeElements | null>(null);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -217,6 +284,18 @@ export default function BookingFlow() {
     );
   }, [listing]);
 
+  // Any change to the quote (dates, handover option, address) invalidates the
+  // created PaymentIntent — the amounts are locked at creation, so the user
+  // goes back one step and a fresh intent is created on the next continue.
+  useEffect(() => {
+    if (intent) {
+      setIntent(null);
+      setPaymentPhase("details");
+      rentalElementsRef.current = null;
+      depositElementsRef.current = null;
+    }
+  }, [deliveryOption, deliveryAddress, selection]);
+
   const startMinutes = selection ? timeInMinutes(selection.startTime) : null;
   const endMinutes = selection ? timeInMinutes(selection.endTime) : null;
   const durationMinutes =
@@ -246,6 +325,8 @@ export default function BookingFlow() {
     priceIsValid
       ? roundedCurrency(listingPrice * durationHours)
       : 0;
+  // The 10% platform fee is deducted from the host's payout (see the FAQ), so
+  // the renter's total is simply rental + delivery + refundable deposit hold.
   const serviceFee = roundedCurrency(rentalTotal * serviceFeeRate);
   const configuredDeliveryFee =
     listing?.deliveryFee === null || listing?.deliveryFee === undefined
@@ -258,7 +339,7 @@ export default function BookingFlow() {
       ? configuredDeliveryFee
       : 0;
   const total = roundedCurrency(
-    rentalTotal + serviceFee + deliveryFee + listingSecurityDeposit,
+    rentalTotal + deliveryFee + listingSecurityDeposit,
   );
   const scheduleValid =
     Boolean(selection) &&
@@ -275,18 +356,6 @@ export default function BookingFlow() {
       deliveryAddress.trim().length > 0 &&
       Number.isFinite(configuredDeliveryFee) &&
       configuredDeliveryFee >= 0);
-  const paymentValid =
-    paymentMethod !== "test-card" ||
-    (cardNumber.replace(/\D/g, "") === demoCardNumber &&
-      cardholderName.trim().length > 0 &&
-      validDemoExpiry(expiryDate) &&
-      /^\d{3,4}$/.test(securityCode));
-  const paymentMethodLabel =
-    paymentMethod === "demo-mastercard"
-      ? "Demo Mastercard ending 8888"
-      : paymentMethod === "test-card"
-        ? `Test card ending ${cardNumber.replace(/\D/g, "").slice(-4)}`
-        : "Demo Visa ending 4242";
 
   const deliveryDescription = useMemo(() => {
     if (!listing || deliveryOption !== "delivery") return "";
@@ -296,16 +365,10 @@ export default function BookingFlow() {
       : "The host will confirm delivery arrangements.";
   }, [deliveryOption, listing]);
 
-  function selectDemoCard(method: "demo-visa" | "demo-mastercard") {
-    setPaymentMethod(method);
-    setCardNumber("");
-    setCardholderName("");
-    setExpiryDate("");
-    setSecurityCode("");
-    setActionError("");
-  }
+  const stripePromise = getStripePromise();
+  const stripePublishableKey = stripePromise !== null;
 
-  async function submitBooking(event: SyntheticEvent<HTMLFormElement>) {
+  async function startPayment(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     setActionError("");
 
@@ -335,12 +398,6 @@ export default function BookingFlow() {
       );
       return;
     }
-    if (!paymentValid) {
-      setActionError(
-        "Use the demo card number shown below and complete the sample card details.",
-      );
-      return;
-    }
     if (!termsAccepted) {
       setActionError("Please agree to the rental and cancellation terms.");
       return;
@@ -355,9 +412,10 @@ export default function BookingFlow() {
 
     setSubmitting(true);
     try {
-      const [{ db }, firestore] = await Promise.all([
+      const [{ db }, firestore, functionsModule] = await Promise.all([
         import("../../lib/firebase"),
         import("firebase/firestore"),
+        import("firebase/functions"),
       ]);
       const latestListingSnapshot = await firestore.getDoc(
         firestore.doc(db, "equipment", listing.id),
@@ -407,98 +465,201 @@ export default function BookingFlow() {
         return;
       }
 
-      const date = parseDate(selection.date);
-      if (!date) {
-        setActionError("Choose a valid date on the listing page.");
-        return;
-      }
-      const start = new Date(
-        date.getFullYear(),
-        date.getMonth(),
-        date.getDate(),
-        Math.floor((startMinutes ?? 0) / 60),
-        (startMinutes ?? 0) % 60,
+      // Amounts are computed server-side from the listing document — the
+      // figures shown on this page are only a display.
+      const functions = functionsModule.getFunctions();
+      const createIntent = functionsModule.httpsCallable(
+        functions,
+        "createPaymentIntent",
       );
-      const rentalAmount = roundedCurrency(
-        Number(latestListing.pricePerHour) * durationHours,
-      );
-      const serviceAmount = roundedCurrency(rentalAmount * serviceFeeRate);
-      const deliveryAmount =
-        deliveryOption === "delivery"
-          ? Number(latestListing.deliveryFee || 0)
-          : 0;
-      const requestTotal = roundedCurrency(
-        rentalAmount + serviceAmount + deliveryAmount + latestSecurityDeposit,
-      );
-      const userSnapshot = await firestore.getDoc(
-        firestore.doc(db, "users", user.uid),
-      );
-      const userData = userSnapshot.data();
-      const renterName =
-        displayText(userData?.name, "") ||
-        user.displayName ||
-        user.email?.split("@")[0] ||
-        "Paddlme member";
-      const bookingRef = firestore.doc(
-        firestore.collection(db, "bookings"),
-      );
-      const reference = `BK-${bookingRef.id.slice(0, 8).toUpperCase()}`;
-
-      await firestore.setDoc(bookingRef, {
-        equipmentId: latestListing.id,
-        equipmentTitle: displayText(latestListing.title, "Water sports gear"),
-        equipmentImageUrl:
-          Array.isArray(latestListing.imageUrls) &&
-          typeof latestListing.imageUrls[0] === "string"
-            ? latestListing.imageUrls[0]
-            : "",
-        ownerId: latestListing.ownerId,
-        ownerName: displayText(latestListing.ownerName, "Paddlme host"),
-        renterId: user.uid,
-        renterName,
-        startDate: firestore.Timestamp.fromDate(date),
-        endDate: firestore.Timestamp.fromDate(date),
+      const attemptNonce =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const result = await createIntent({
+        listingId: listing.id,
+        date: selection.date,
         startTime: selection.startTime,
         endTime: selection.endTime,
-        totalHours: durationHours,
-        rentalPrice: rentalAmount,
-        serviceFee: serviceAmount,
-        deliveryFee: deliveryAmount,
-        securityDeposit: latestSecurityDeposit,
-        totalPrice: requestTotal,
-        status: "pending",
         deliveryOption,
         deliveryAddress:
-          deliveryOption === "delivery" ? deliveryAddress.trim() : null,
-        bookingReference: reference,
-        bookingDate: firestore.serverTimestamp(),
-        startDateTimeUtc: firestore.Timestamp.fromDate(start),
-        renterReviewed: false,
-        ownerReviewed: false,
-        termsAccepted: true,
-        termsAcceptedAt: firestore.serverTimestamp(),
+          deliveryOption === "delivery" ? deliveryAddress.trim() : "",
+        attemptNonce,
       });
-
-      setConfirmation({
-        reference,
-        total: requestTotal,
-        securityDeposit: latestSecurityDeposit,
-        deliveryOption,
-        deliveryAddress: deliveryOption === "delivery" ? deliveryAddress.trim() : "",
-        paymentMethod: paymentMethodLabel,
+      const payload = result.data as CreateIntentResult;
+      setIntent({
+        rentalClientSecret: payload.rentalClientSecret,
+        rentalIntentId: payload.rentalIntentId,
+        depositClientSecret: payload.depositClientSecret,
+        depositIntentId: payload.depositIntentId,
+        attemptNonce,
       });
-      setCardNumber("");
-      setCardholderName("");
-      setExpiryDate("");
-      setSecurityCode("");
+      setPaymentPhase("authorizing");
     } catch (error) {
-      console.error("Failed to submit booking request:", error);
+      console.error("Failed to create payment intent:", error);
+      const message =
+        typeof error === "object" && error && "message" in error
+          ? String((error as { message: unknown }).message)
+          : "";
       setActionError(
-        "We couldn't send your booking request. Please try again.",
+        message || "We couldn't start the payment. Please try again.",
       );
     } finally {
       setSubmitting(false);
     }
+  }
+
+  // Confirms both card holds (rental + deposit), then writes the booking with
+  // their references. The rental hold is captured server-side once the safety
+  // handover completes; the deposit hold is settled by the host after return.
+  async function authorizePayment(event: SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setActionError("");
+
+    const stripe = await getStripePromise();
+    if (!stripe || !intent || !rentalElementsRef.current) {
+      setActionError(
+        "Payments aren't set up yet. Refresh the page and try again.",
+      );
+      return;
+    }
+    if (!termsAccepted) {
+      setActionError("Please agree to the rental and cancellation terms.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const rentalConfirm = await stripe.confirmPayment({
+        elements: rentalElementsRef.current,
+        redirect: "if_required",
+      });
+      if (rentalConfirm.error) {
+        setActionError(
+          rentalConfirm.error.message ??
+            "The card was declined. Please try another card.",
+        );
+        return;
+      }
+
+      if (
+        intent.depositClientSecret &&
+        intent.depositIntentId &&
+        depositElementsRef.current
+      ) {
+        const depositConfirm = await stripe.confirmPayment({
+          elements: depositElementsRef.current,
+          redirect: "if_required",
+        });
+        if (depositConfirm.error) {
+          setActionError(
+            depositConfirm.error.message ??
+              "The deposit hold failed. Please try another card.",
+          );
+          return;
+        }
+      }
+
+      // Stripe.js doesn't expose card details after confirmation — brand and
+      // last four stay empty here and the confirmation shows a generic label.
+      await writeBooking("", "");
+    } catch (error) {
+      console.error("Failed to authorize the payment:", error);
+      setActionError("We couldn't process the payment. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function writeBooking(
+    paymentCardBrand: string,
+    paymentCardLast4: string,
+  ) {
+    if (!listing || !selection || !user || !intent) return;
+
+    const [{ db }, firestore] = await Promise.all([
+      import("../../lib/firebase"),
+      import("firebase/firestore"),
+    ]);
+    const userSnapshot = await firestore.getDoc(
+      firestore.doc(db, "users", user.uid),
+    );
+    const userData = userSnapshot.data();
+    const renterName =
+      displayText(userData?.name, "") ||
+      user.displayName ||
+      user.email?.split("@")[0] ||
+      "Paddlme member";
+    const bookingRef = firestore.doc(
+      firestore.collection(db, "bookings"),
+    );
+    const reference = `BK-${bookingRef.id.slice(0, 8).toUpperCase()}`;
+    const date = parseDate(selection.date);
+    if (!date) {
+      setActionError("Choose a valid date on the listing page.");
+      return;
+    }
+    const start = new Date(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
+      Math.floor((startMinutes ?? 0) / 60),
+      (startMinutes ?? 0) % 60,
+    );
+
+    await firestore.setDoc(bookingRef, {
+      equipmentId: listing.id,
+      equipmentTitle: displayText(listing.title, "Water sports gear"),
+      equipmentImageUrl:
+        Array.isArray(listing.imageUrls) &&
+        typeof listing.imageUrls[0] === "string"
+          ? listing.imageUrls[0]
+          : "",
+      ownerId: listing.ownerId,
+      ownerName: displayText(listing.ownerName, "Paddlme host"),
+      renterId: user.uid,
+      renterName,
+      startDate: firestore.Timestamp.fromDate(date),
+      endDate: firestore.Timestamp.fromDate(date),
+      startTime: selection.startTime,
+      endTime: selection.endTime,
+      totalHours: durationHours,
+      rentalPrice: rentalTotal,
+      serviceFee: serviceFee,
+      deliveryFee: deliveryFee,
+      securityDeposit: listingSecurityDeposit,
+      totalPrice: total,
+      status: "pending",
+      deliveryOption,
+      deliveryAddress:
+        deliveryOption === "delivery" ? deliveryAddress.trim() : null,
+      bookingReference: reference,
+      bookingDate: firestore.serverTimestamp(),
+      startDateTimeUtc: firestore.Timestamp.fromDate(start),
+      renterReviewed: false,
+      ownerReviewed: false,
+      termsAccepted: true,
+      termsAcceptedAt: firestore.serverTimestamp(),
+      paymentIntentId: intent.rentalIntentId,
+      paymentStatus: "authorized",
+      depositIntentId: intent.depositIntentId ?? null,
+      depositStatus: intent.depositIntentId ? "held" : "none",
+      paymentCardBrand,
+      paymentCardLast4,
+    });
+
+    setConfirmation({
+      reference,
+      total,
+      securityDeposit: listingSecurityDeposit,
+      deliveryOption,
+      deliveryAddress: deliveryOption === "delivery" ? deliveryAddress.trim() : "",
+      paymentMethod: `Card ${paymentCardLast4 ? `•••• ${paymentCardLast4}` : "authorized"} · Stripe test mode`,
+    });
+    setIntent(null);
+    setPaymentPhase("details");
+    rentalElementsRef.current = null;
+    depositElementsRef.current = null;
   }
 
   if (pageState === "loading" || authLoading) {
@@ -635,7 +796,7 @@ export default function BookingFlow() {
             </div>
             <div>
               <dt className="text-xs font-bold uppercase tracking-wider text-muted">
-                Payment method · demo
+                Payment
               </dt>
               <dd className="mt-1 font-extrabold text-ocean-950">
                 {confirmation.paymentMethod}
@@ -643,9 +804,10 @@ export default function BookingFlow() {
             </div>
           </dl>
           <p className="rounded-2xl bg-[#f5f8f8] px-4 py-3 text-sm leading-6 text-muted">
-            This checkout is a prototype: no payment was processed, and card
-            details were not sent or saved. No security deposit was charged or
-            held. Your booking request is with the host.
+            Paid in Stripe test mode — no real money moves. Your card is
+            authorized only: the rental is charged after the safety handover,
+            and any deposit hold is released when the gear comes back in good
+            order. Your booking request is with the host.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <a
@@ -759,7 +921,7 @@ export default function BookingFlow() {
       </header>
 
       <form
-        onSubmit={submitBooking}
+        onSubmit={paymentPhase === "authorizing" ? authorizePayment : startPayment}
         className="grid items-start gap-6 lg:grid-cols-[1.35fr_0.8fr]"
       >
         <div className="space-y-5">
@@ -928,165 +1090,87 @@ export default function BookingFlow() {
           </section>
 
           <section className="rounded-3xl border border-line bg-white p-5 shadow-sm sm:p-6">
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-ocean-500">
-                Payment method
-              </p>
-              <h2 className="mt-1 text-lg font-extrabold text-ocean-950">
-                Choose a demo card
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-muted">
-                Payment processing is not connected yet. These options are for
-                previewing the checkout flow only.
-              </p>
-            </div>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {([
-                { id: "demo-visa", brand: "Demo Visa", lastFour: "4242" },
-                {
-                  id: "demo-mastercard",
-                  brand: "Demo Mastercard",
-                  lastFour: "8888",
-                },
-              ] as const).map((card) => (
-                <button
-                  key={card.id}
-                  type="button"
-                  aria-pressed={paymentMethod === card.id}
-                  onClick={() => {
-                    selectDemoCard(card.id);
-                  }}
-                  className={`cursor-pointer rounded-2xl border p-4 text-left transition ${
-                    paymentMethod === card.id
-                      ? "border-ocean-700 bg-ocean-50/70 ring-1 ring-ocean-700"
-                      : "border-line bg-white hover:border-ocean-300"
-                  }`}
-                >
-                  <span className="flex items-center justify-between gap-3">
-                    <span className="font-extrabold text-ocean-950">{card.brand}</span>
-                    <span className="rounded-full bg-ocean-100 px-2 py-1 text-[10px] font-extrabold uppercase tracking-wide text-ocean-800">
-                      Sample
-                    </span>
-                  </span>
-                  <span className="mt-2 block text-sm font-semibold text-muted">
-                    •••• {card.lastFour}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (paymentMethod === "test-card") {
-                  selectDemoCard("demo-visa");
-                } else {
-                  setPaymentMethod("test-card");
-                  setActionError("");
-                }
-              }}
-              className="mt-4 cursor-pointer text-sm font-bold text-ocean-700 underline decoration-ocean-300 underline-offset-4 hover:text-ocean-950"
-            >
-              {paymentMethod === "test-card"
-                ? "Use a sample card instead"
-                : "Add a test card"}
-            </button>
-
-            {paymentMethod === "test-card" && (
-              <div className="mt-4 grid gap-4 rounded-2xl border border-line bg-[#fbfcfc] p-4 sm:grid-cols-2">
-                <label className="block cursor-pointer sm:col-span-2">
-                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-ocean-950">
-                    Test card number
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    value={cardNumber}
-                    required
-                    maxLength={19}
-                    onChange={(event) => {
-                      const digits = event.target.value.replace(/\D/g, "").slice(0, 16);
-                      setCardNumber(digits.replace(/(\d{4})(?=\d)/g, "$1 "));
-                      setActionError("");
-                    }}
-                    placeholder="4242 4242 4242 4242"
-                    className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm text-ink outline-none transition focus:border-ocean-500 focus:ring-2 focus:ring-ocean-500/10"
-                  />
-                </label>
-                <label className="block cursor-pointer sm:col-span-2">
-                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-ocean-950">
-                    Cardholder name
-                  </span>
-                  <input
-                    type="text"
-                    autoComplete="off"
-                    value={cardholderName}
-                    required
-                    maxLength={80}
-                    onChange={(event) => {
-                      setCardholderName(event.target.value);
-                      setActionError("");
-                    }}
-                    placeholder="Demo User"
-                    className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm text-ink outline-none transition focus:border-ocean-500 focus:ring-2 focus:ring-ocean-500/10"
-                  />
-                </label>
-                <label className="block cursor-pointer">
-                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-ocean-950">
-                    Expiry date
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    value={expiryDate}
-                    required
-                    maxLength={5}
-                    onChange={(event) => {
-                      const digits = event.target.value.replace(/\D/g, "").slice(0, 4);
-                      setExpiryDate(
-                        digits.length > 2
-                          ? `${digits.slice(0, 2)}/${digits.slice(2)}`
-                          : digits,
-                      );
-                      setActionError("");
-                    }}
-                    placeholder="MM/YY"
-                    className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm text-ink outline-none transition focus:border-ocean-500 focus:ring-2 focus:ring-ocean-500/10"
-                  />
-                </label>
-                <label className="block cursor-pointer">
-                  <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-ocean-950">
-                    Security code
-                  </span>
-                  <input
-                    type="password"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    value={securityCode}
-                    required
-                    maxLength={4}
-                    onChange={(event) => {
-                      setSecurityCode(event.target.value.replace(/\D/g, "").slice(0, 4));
-                      setActionError("");
-                    }}
-                    placeholder="123"
-                    className="h-12 w-full rounded-xl border border-line bg-white px-4 text-sm text-ink outline-none transition focus:border-ocean-500 focus:ring-2 focus:ring-ocean-500/10"
-                  />
-                </label>
-                <p className="sm:col-span-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
-                  Demo only: use card number 4242 4242 4242 4242 with any future
-                  expiry and 3-4 digit code. Do not enter real card details.
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-ocean-500">
+                  Payment
+                </p>
+                <h2 className="mt-1 text-lg font-extrabold text-ocean-950">
+                  {paymentPhase === "authorizing"
+                    ? "Confirm your card"
+                    : "Authorize your payment"}
+                </h2>
+                <p className="mt-1 text-sm leading-6 text-muted">
+                  Your card is authorized now and only charged after the host
+                  completes the safety handover. Any security deposit is a
+                  temporary hold, released when the gear returns.
                 </p>
               </div>
-            )}
+              <span className="shrink-0 rounded-full bg-ocean-100 px-3 py-1 text-[10px] font-extrabold uppercase tracking-wide text-ocean-800">
+                Stripe test mode
+              </span>
+            </div>
 
-            <p className="mt-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-5 text-blue-900">
-              No real payment is processed. Test card details stay in this page
-              only and are discarded; they are never sent to or saved by Paddlme.
-            </p>
+            {stripePublishableKey ? (
+              paymentPhase === "authorizing" && intent ? (
+                <div className="mt-5 space-y-5">
+                  <Elements
+                    stripe={stripePromise}
+                    options={{
+                      clientSecret: intent.rentalClientSecret,
+                      appearance: stripeAppearance,
+                    }}
+                  >
+                    <PaymentElementCapture
+                      label="Rental payment"
+                      onReady={(elements) => {
+                        rentalElementsRef.current = elements;
+                      }}
+                    />
+                  </Elements>
+                  {intent.depositClientSecret && (
+                    <Elements
+                      stripe={stripePromise}
+                      options={{
+                        clientSecret: intent.depositClientSecret,
+                        appearance: stripeAppearance,
+                      }}
+                    >
+                      <div>
+                        <p className="mb-2 text-xs font-bold uppercase tracking-wider text-muted">
+                          Refundable security deposit
+                        </p>
+                        <PaymentElementCapture
+                          label="Security deposit"
+                          onReady={(elements) => {
+                            depositElementsRef.current = elements;
+                          }}
+                        />
+                      </div>
+                    </Elements>
+                  )}
+                  <p className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm leading-5 text-blue-900">
+                    Test mode: use Stripe's test card 4242 4242 4242 4242 with
+                    any future expiry and any 3-digit code. No real money moves.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 rounded-2xl border border-line bg-[#fbfcfc] p-4">
+                  <p className="text-sm font-extrabold text-ocean-950">
+                    Pay by card
+                  </p>
+                  <p className="mt-1 text-sm leading-6 text-muted">
+                    Continue to payment to add your card securely. Card details
+                    are handled by Stripe and never touch Paddlme's servers.
+                  </p>
+                </div>
+              )
+            ) : (
+              <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm leading-5 text-amber-900">
+                Payments aren't configured on this site yet — the Stripe
+                publishable key is missing.
+              </p>
+            )}
           </section>
 
           <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-line bg-white p-4 shadow-sm sm:p-5">
@@ -1121,12 +1205,6 @@ export default function BookingFlow() {
                 </span>
                 <span className="font-bold text-ink">
                   {formatCurrency(rentalTotal)}
-                </span>
-              </div>
-              <div className="flex justify-between gap-4">
-                <span className="text-muted">Service fee (10%)</span>
-                <span className="font-bold text-ink">
-                  {formatCurrency(serviceFee)}
                 </span>
               </div>
               {listingSecurityDeposit > 0 && (
@@ -1190,23 +1268,28 @@ export default function BookingFlow() {
                 !scheduleValid ||
                 !securityDepositIsValid ||
                 !deliveryValid ||
-                !paymentValid ||
                 !termsAccepted ||
-                invalidDelivery
+                invalidDelivery ||
+                (paymentPhase === "authorizing" && !stripePublishableKey)
               }
               className="cursor-pointer inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-accent px-5 text-sm font-extrabold text-white shadow-[0_8px_20px_rgba(241,106,65,0.2)] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {submitting ? (
                 <>
                   <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
-                  Sending request…
+                  {paymentPhase === "authorizing"
+                    ? "Authorizing payment…"
+                    : "Starting payment…"}
                 </>
+              ) : paymentPhase === "authorizing" ? (
+                "Authorize & send request"
               ) : (
-                "Complete demo checkout & send request"
+                "Continue to payment"
               )}
             </button>
             <p className="mt-3 text-center text-xs leading-5 text-muted">
-              Demo only · no payment or deposit hold will be processed.
+              Stripe test mode · no real money moves. The rental is charged
+              after the safety handover; the deposit hold releases on return.
             </p>
           </section>
         </aside>
